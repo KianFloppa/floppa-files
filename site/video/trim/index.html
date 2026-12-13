@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trim video online: cut the start and end of MP4 or MOV, no upload | Floppa Files</title>
+<meta name="description" content="Play your video, set where it should start and end, and save just that part. No upload, no watermark, no account.">
+<link rel="canonical" href="https://floppafiles.pages.dev/video/trim/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Floppa Files">
+<meta property="og:title" content="Trim video online: cut the start and end of MP4 or MOV, no upload | Floppa Files">
+<meta property="og:description" content="Play your video, set where it should start and end, and save just that part. No upload, no watermark, no account.">
+<meta property="og:url" content="https://floppafiles.pages.dev/video/trim/">
+<meta property="og:image" content="https://floppafiles.pages.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1a1d21">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preload" href="/fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css?v=eb4b46f81f">
+<link rel="stylesheet" href="/shared/kf-footer.css?v=e197b713fd">
+<meta name="msvalidate.01" content="9A0A752A0233CA00ADC194C65C154B3F">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "Trim videos - Floppa Files", "url": "https://floppafiles.pages.dev/video/trim/", "description": "Play your video, set where it should start and end, and save just that part. No upload, no watermark, no account.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Any (runs in the browser)", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "author": {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Floppa Files", "item": "https://floppafiles.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "Video tools", "item": "https://floppafiles.pages.dev/video/"}, {"@type": "ListItem", "position": 3, "name": "Trim videos", "item": "https://floppafiles.pages.dev/video/trim/"}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does trimming lower the quality?", "acceptedAnswer": {"@type": "Answer", "text": "The kept part is encoded again once at high quality, so the cut is frame-exact. You will not see a difference in normal viewing."}}]}</script>
+<script type="module" src="/assets/media.js?v=680ebba887"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">FLOPPA <span>FILES</span></a>
+<nav aria-label="Main"><a href="/image/">Image</a><a href="/video/" aria-current="page">Video</a><a href="/audio/">Audio</a><a href="/pdf/">PDF</a></nav>
+</div></header>
+<main id="main" class="tool" data-tool="vid-trim">
+<div class="wrap">
+<p class="crumbs"><a href="/">Floppa Files</a> / <a href="/video/">Video tools</a></p>
+<h1>Trim videos</h1>
+<p class="lede">Play your video, set where it should start and end, and save just that part. No upload, no watermark, no account.</p>
+<div class="tool-grid">
+<div>
+<label class="drop" id="drop"><input type="file" id="file" accept="video/*,.mkv,.mov">
+<b>Drop a file here</b><span class="muted">or click to pick. Nothing is uploaded.</span><span class="btn-line btn-small pick">Choose a file</span></label>
+<div class="trimbox" id="trimbox" hidden></div>
+<ul class="files" id="files" aria-live="polite"></ul>
+<div class="allbar" id="allbar" hidden><span class="muted" id="total"></span><span><button type="button" class="btn-line btn-small" id="clear">Clear</button> <button type="button" class="btn-line btn-small" id="zip" hidden>Download all (ZIP)</button></span></div>
+</div>
+<form class="panel" id="opts" autocomplete="off">
+<h2>Settings</h2>
+<div class="opt pair"><div class="opt" data-opt="start"><label for="o-start">Start (seconds)</label><input type="number" id="o-start" name="start" min="0" inputmode="decimal" step="any" value="0" placeholder="0"></div><div class="opt" data-opt="end"><label for="o-end">End (seconds)</label><input type="number" id="o-end" name="end" min="0" inputmode="decimal" step="any" value="" placeholder="end"></div></div><div class="opt"><div class="related"><button type="button" class="btn-line btn-small" data-mark="start">Start at playhead</button><button type="button" class="btn-line btn-small" data-mark="end">End at playhead</button></div></div><div class="opt" data-opt="format"><span class="lab">Save as</span><div class="seg" role="radiogroup" aria-label="Save as"><label><input type="radio" name="format" value="mp4" checked><span>MP4</span></label><label><input type="radio" name="format" value="webm"><span>WebM</span></label></div></div>
+<button type="button" class="btn run" id="run" disabled>Trim</button>
+<p class="status" id="status" role="status"></p>
+
+</form>
+</div>
+<section class="how">
+<div class="two">
+<div><h2>How it works</h2><ol><li>Drop your video in the box.</li><li>Play it and press Start at playhead and End at playhead, or type the seconds.</li><li>Press Trim and download.</li></ol></div>
+<div><h2>Questions</h2><details><summary>Does trimming lower the quality?</summary><p>The kept part is encoded again once at high quality, so the cut is frame-exact. You will not see a difference in normal viewing.</p></details></div>
+</div>
+<h2 style="margin-top:30px">More video tools</h2>
+<div class="related"><a class="btn-line btn-small" href="/video/compress/">Compress video</a><a class="btn-line btn-small" href="/video/convert/">Convert video</a><a class="btn-line btn-small" href="/video/to-gif/">Video to GIF</a></div>
+</section>
+</div>
+</main>
+<footer id="kf-footer" data-by="Made by" data-links="All tools|/;Privacy|/privacy/;About|/about/;Source code|https://github.com/KianFloppa/floppa-files"
+  data-note="Your files never leave your device."></footer>
+<script src="/shared/kf-footer.js?v=3b90da8aa4" defer></script>
+</body>
+</html>

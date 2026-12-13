@@ -1,0 +1,25 @@
+{
+  "name": "floppa-files",
+  "version": "1.0.0",
+  "description": "Free browser file tools (images, videos, audio, PDFs) that never upload your files.",
+  "scripts": {
+    "build": "node tools/copy_wasm.mjs && node tools/bundle.mjs && python3 tools/build_site.py"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@jsquash/avif": "^2.1.1",
+    "@jsquash/jpeg": "^1.6.0",
+    "@jsquash/oxipng": "^2.3.0",
+    "@jsquash/png": "^3.1.1",
+    "@jsquash/resize": "^2.1.1",
+    "@jsquash/webp": "^1.5.0",
+    "@mediabunny/mp3-encoder": "^1.66.7",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "gifenc": "^1.0.3",
+    "mediabunny": "^1.66.7",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "private": true
+}

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compress images online without uploading (JPG, PNG, WebP, AVIF) | Floppa Files</title>
+<meta name="description" content="Drop your images and get much smaller files that look the same. Everything runs on your device, so even big batches stay private and fast.">
+<link rel="canonical" href="https://floppafiles.pages.dev/image/compress/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Floppa Files">
+<meta property="og:title" content="Compress images online without uploading (JPG, PNG, WebP, AVIF) | Floppa Files">
+<meta property="og:description" content="Drop your images and get much smaller files that look the same. Everything runs on your device, so even big batches stay private and fast.">
+<meta property="og:url" content="https://floppafiles.pages.dev/image/compress/">
+<meta property="og:image" content="https://floppafiles.pages.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1a1d21">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preload" href="/fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css?v=eb4b46f81f">
+<link rel="stylesheet" href="/shared/kf-footer.css?v=e197b713fd">
+<meta name="msvalidate.01" content="9A0A752A0233CA00ADC194C65C154B3F">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "Compress images - Floppa Files", "url": "https://floppafiles.pages.dev/image/compress/", "description": "Drop your images and get much smaller files that look the same. Everything runs on your device, so even big batches stay private and fast.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Any (runs in the browser)", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "author": {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Floppa Files", "item": "https://floppafiles.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "Image tools", "item": "https://floppafiles.pages.dev/image/"}, {"@type": "ListItem", "position": 3, "name": "Compress images", "item": "https://floppafiles.pages.dev/image/compress/"}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Are my images uploaded?", "acceptedAnswer": {"@type": "Answer", "text": "No. They are read and compressed by your own browser. Nothing is sent to a server, which is also why it works offline once the page is open."}}, {"@type": "Question", "name": "Which format makes the smallest files?", "acceptedAnswer": {"@type": "Answer", "text": "AVIF, then WebP, then JPG. AVIF takes a bit longer to make, and very old programs may not open it. JPG works everywhere."}}, {"@type": "Question", "name": "Why did a file get bigger?", "acceptedAnswer": {"@type": "Answer", "text": "That happens when an image was already compressed very well. Floppa Files then marks it and you can just keep the original."}}]}</script>
+<script type="module" src="/assets/image.js?v=0bbe0279ec"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">FLOPPA <span>FILES</span></a>
+<nav aria-label="Main"><a href="/image/" aria-current="page">Image</a><a href="/video/">Video</a><a href="/audio/">Audio</a><a href="/pdf/">PDF</a></nav>
+</div></header>
+<main id="main" class="tool" data-tool="img-compress">
+<div class="wrap">
+<p class="crumbs"><a href="/">Floppa Files</a> / <a href="/image/">Image tools</a></p>
+<h1>Compress images</h1>
+<p class="lede">Drop your images and get much smaller files that look the same. Everything runs on your device, so even big batches stay private and fast.</p>
+<div class="tool-grid">
+<div>
+<label class="drop" id="drop"><input type="file" id="file" accept="image/*" multiple>
+<b>Drop files here</b><span class="muted">or click to pick. Nothing is uploaded.</span><span class="btn-line btn-small pick">Choose files</span></label>
+
+<ul class="files" id="files" aria-live="polite"></ul>
+<div class="allbar" id="allbar" hidden><span class="muted" id="total"></span><span><button type="button" class="btn-line btn-small" id="clear">Clear</button> <button type="button" class="btn-line btn-small" id="zip" hidden>Download all (ZIP)</button></span></div>
+</div>
+<form class="panel" id="opts" autocomplete="off">
+<h2>Settings</h2>
+<div class="opt" data-opt="format"><span class="lab">Save as</span><div class="seg" role="radiogroup" aria-label="Save as"><label><input type="radio" name="format" value="same" checked><span>Same as original</span></label><label><input type="radio" name="format" value="jpg"><span>JPG</span></label><label><input type="radio" name="format" value="png"><span>PNG</span></label><label><input type="radio" name="format" value="webp"><span>WebP</span></label><label><input type="radio" name="format" value="avif"><span>AVIF</span></label></div></div><div class="opt" data-opt="quality"><label for="o-quality">Quality <output id="v-quality" data-suffix="">78</output></label><input type="range" id="o-quality" name="quality" min="1" max="100" step="1" value="78"><p class="hint">Lower means smaller files. 75 to 85 looks the same as the original for most photos.</p></div>
+<button type="button" class="btn run" id="run" disabled>Compress</button>
+<p class="status" id="status" role="status"></p>
+<p class="notice">PNG files are made smaller without losing any detail, so the quality setting does not change them. Hidden photo info (camera, location) is always removed.</p>
+</form>
+</div>
+<section class="how">
+<div class="two">
+<div><h2>How it works</h2><ol><li>Drop your images in the box, or click to pick them.</li><li>Pick the format and quality. Same as original keeps the file type.</li><li>Press Compress and download the smaller files one by one or all at once as a ZIP.</li></ol></div>
+<div><h2>Questions</h2><details><summary>Are my images uploaded?</summary><p>No. They are read and compressed by your own browser. Nothing is sent to a server, which is also why it works offline once the page is open.</p></details><details><summary>Which format makes the smallest files?</summary><p>AVIF, then WebP, then JPG. AVIF takes a bit longer to make, and very old programs may not open it. JPG works everywhere.</p></details><details><summary>Why did a file get bigger?</summary><p>That happens when an image was already compressed very well. Floppa Files then marks it and you can just keep the original.</p></details></div>
+</div>
+<h2 style="margin-top:30px">More image tools</h2>
+<div class="related"><a class="btn-line btn-small" href="/image/convert/">Convert image</a><a class="btn-line btn-small" href="/image/resize/">Resize image</a></div>
+</section>
+</div>
+</main>
+<footer id="kf-footer" data-by="Made by" data-links="All tools|/;Privacy|/privacy/;About|/about/;Source code|https://github.com/KianFloppa/floppa-files"
+  data-note="Your files never leave your device."></footer>
+<script src="/shared/kf-footer.js?v=3b90da8aa4" defer></script>
+</body>
+</html>

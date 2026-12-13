@@ -1,0 +1,27 @@
+# Floppa Files
+
+> Free, open-source file tools that run fully in the browser (no upload): images, videos, audio, PDFs.
+
+## Image tools
+- [Compress images](https://floppafiles.pages.dev/image/compress/): Make JPG, PNG, WebP and AVIF files smaller
+- [Convert images](https://floppafiles.pages.dev/image/convert/): Turn images into JPG, PNG, WebP or AVIF
+- [Resize images](https://floppafiles.pages.dev/image/resize/): Change the width and height of images
+
+## Video tools
+- [Compress videos](https://floppafiles.pages.dev/video/compress/): Make videos smaller, also to a target size
+- [Convert videos](https://floppafiles.pages.dev/video/convert/): MOV, MKV, WebM to MP4 and back
+- [Trim videos](https://floppafiles.pages.dev/video/trim/): Cut the start and end off a video
+- [Video to GIF](https://floppafiles.pages.dev/video/to-gif/): Turn a part of a video into a GIF
+
+## Audio tools
+- [Convert audio](https://floppafiles.pages.dev/audio/convert/): MP3, WAV, M4A and OGG
+- [Trim audio](https://floppafiles.pages.dev/audio/trim/): Cut a part out of a song or recording
+- [Video to MP3](https://floppafiles.pages.dev/audio/extract/): Get the sound out of a video
+
+## PDF tools
+- [Merge PDFs](https://floppafiles.pages.dev/pdf/merge/): Join several PDFs into one
+- [Split PDFs](https://floppafiles.pages.dev/pdf/split/): Pick pages, or one PDF per page
+- [Compress PDFs](https://floppafiles.pages.dev/pdf/compress/): Make PDF files smaller
+- [Images to PDF](https://floppafiles.pages.dev/pdf/images-to-pdf/): Turn photos and scans into one PDF
+- [PDF to JPG](https://floppafiles.pages.dev/pdf/to-images/): Save PDF pages as JPG or PNG
+

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About | Floppa Files</title>
+<meta name="description" content="What Floppa Files is, why it never uploads your files and which open-source codecs it uses.">
+<link rel="canonical" href="https://floppafiles.pages.dev/about/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Floppa Files">
+<meta property="og:title" content="About | Floppa Files">
+<meta property="og:description" content="What Floppa Files is, why it never uploads your files and which open-source codecs it uses.">
+<meta property="og:url" content="https://floppafiles.pages.dev/about/">
+<meta property="og:image" content="https://floppafiles.pages.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1a1d21">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preload" href="/fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css?v=eb4b46f81f">
+<link rel="stylesheet" href="/shared/kf-footer.css?v=e197b713fd">
+<meta name="msvalidate.01" content="9A0A752A0233CA00ADC194C65C154B3F">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Floppa Files", "item": "https://floppafiles.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "About Floppa Files", "item": "https://floppafiles.pages.dev/about/"}]}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">FLOPPA <span>FILES</span></a>
+<nav aria-label="Main"><a href="/image/">Image</a><a href="/video/">Video</a><a href="/audio/">Audio</a><a href="/pdf/">PDF</a></nav>
+</div></header>
+<main id="main"><div class="wrap narrow prose"><h1>About Floppa Files</h1><p class="lede">Floppa Files is a free, open-source set of file tools for images, videos, audio and PDFs that run entirely in your browser.</p>
+<h2>Why</h2>
+<p>Most "free" online converters upload your files to their servers, show ads, add watermarks or stop you after a few files a day. Modern browsers can do this work themselves, so Floppa Files does exactly that: no upload, no limits, no ads.</p>
+<h2>What it uses</h2>
+<ul>
+<li>Images: MozJPEG, libwebp and libavif (WebAssembly), OxiPNG and a Lanczos3 resizer written in Rust (WebAssembly).</li>
+<li>Videos and audio: Mediabunny with your browser's WebCodecs, so your graphics chip does the work. MP3 through LAME (WebAssembly), GIFs through gifenc.</li>
+<li>PDFs: pdf-lib and PDF.js.</li>
+</ul>
+<p>The full source code and the licenses are on <a href="https://github.com/KianFloppa/floppa-files" rel="noopener">GitHub</a>.</p>
+<h2>Support</h2>
+<p>Floppa Files has no ads. If it saved you time, <a href="https://patreon.com/kianfloppa" rel="noopener">support on Patreon</a> helps me spend more time on it and my other game projects and content.</p>
+</div></main>
+<footer id="kf-footer" data-by="Made by" data-links="All tools|/;Privacy|/privacy/;About|/about/;Source code|https://github.com/KianFloppa/floppa-files"
+  data-note="Your files never leave your device."></footer>
+<script src="/shared/kf-footer.js?v=3b90da8aa4" defer></script>
+</body>
+</html>

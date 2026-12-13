@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF to JPG: convert PDF pages to images online, no upload | Floppa Files</title>
+<meta name="description" content="Save every page of a PDF as a JPG or PNG image, in sharp quality. Download them one by one or as a ZIP.">
+<link rel="canonical" href="https://floppafiles.pages.dev/pdf/to-images/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Floppa Files">
+<meta property="og:title" content="PDF to JPG: convert PDF pages to images online, no upload | Floppa Files">
+<meta property="og:description" content="Save every page of a PDF as a JPG or PNG image, in sharp quality. Download them one by one or as a ZIP.">
+<meta property="og:url" content="https://floppafiles.pages.dev/pdf/to-images/">
+<meta property="og:image" content="https://floppafiles.pages.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1a1d21">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preload" href="/fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css?v=eb4b46f81f">
+<link rel="stylesheet" href="/shared/kf-footer.css?v=e197b713fd">
+<meta name="msvalidate.01" content="9A0A752A0233CA00ADC194C65C154B3F">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "PDF to JPG - Floppa Files", "url": "https://floppafiles.pages.dev/pdf/to-images/", "description": "Save every page of a PDF as a JPG or PNG image, in sharp quality. Download them one by one or as a ZIP.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Any (runs in the browser)", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "author": {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Floppa Files", "item": "https://floppafiles.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "PDF tools", "item": "https://floppafiles.pages.dev/pdf/"}, {"@type": "ListItem", "position": 3, "name": "PDF to JPG", "item": "https://floppafiles.pages.dev/pdf/to-images/"}]}</script>
+<script type="module" src="/assets/pdf.js?v=73824638c8"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">FLOPPA <span>FILES</span></a>
+<nav aria-label="Main"><a href="/image/">Image</a><a href="/video/">Video</a><a href="/audio/">Audio</a><a href="/pdf/" aria-current="page">PDF</a></nav>
+</div></header>
+<main id="main" class="tool" data-tool="pdf-to-img">
+<div class="wrap">
+<p class="crumbs"><a href="/">Floppa Files</a> / <a href="/pdf/">PDF tools</a></p>
+<h1>PDF to JPG</h1>
+<p class="lede">Save every page of a PDF as a JPG or PNG image, in sharp quality. Download them one by one or as a ZIP.</p>
+<div class="tool-grid">
+<div>
+<label class="drop" id="drop"><input type="file" id="file" accept="application/pdf,.pdf">
+<b>Drop a file here</b><span class="muted">or click to pick. Nothing is uploaded.</span><span class="btn-line btn-small pick">Choose a file</span></label>
+<div class="pages" id="pages" hidden></div>
+<ul class="files" id="files" aria-live="polite"></ul>
+<div class="allbar" id="allbar" hidden><span class="muted" id="total"></span><span><button type="button" class="btn-line btn-small" id="clear">Clear</button> <button type="button" class="btn-line btn-small" id="zip" hidden>Download all (ZIP)</button></span></div>
+</div>
+<form class="panel" id="opts" autocomplete="off">
+<h2>Settings</h2>
+<div class="opt" data-opt="format"><span class="lab">Save as</span><div class="seg" role="radiogroup" aria-label="Save as"><label><input type="radio" name="format" value="jpg" checked><span>JPG</span></label><label><input type="radio" name="format" value="png"><span>PNG</span></label></div></div><div class="opt" data-opt="dpi"><span class="lab">Sharpness</span><div class="seg" role="radiogroup" aria-label="Sharpness"><label><input type="radio" name="dpi" value="100"><span>100 dpi</span></label><label><input type="radio" name="dpi" value="150" checked><span>150 dpi</span></label><label><input type="radio" name="dpi" value="200"><span>200 dpi</span></label><label><input type="radio" name="dpi" value="300"><span>300 dpi</span></label></div></div>
+<button type="button" class="btn run" id="run" disabled>Convert</button>
+<p class="status" id="status" role="status"></p>
+
+</form>
+</div>
+<section class="how">
+<div class="two">
+<div><h2>How it works</h2><ol><li>Drop your PDF in the box.</li><li>Pick the pages (all are picked first), the format and sharpness.</li><li>Press Convert and download.</li></ol></div>
+<div><h2>Private by design</h2><p>Your files are opened and changed by your own browser. Nothing is uploaded, nothing is stored, and there is no account. You can even turn your internet off after the page has loaded.</p></div>
+</div>
+<h2 style="margin-top:30px">More PDF tools</h2>
+<div class="related"><a class="btn-line btn-small" href="/pdf/merge/">Merge PDF</a><a class="btn-line btn-small" href="/pdf/split/">Split PDF</a><a class="btn-line btn-small" href="/pdf/compress/">Compress PDF</a><a class="btn-line btn-small" href="/pdf/images-to-pdf/">Images to PDF</a></div>
+</section>
+</div>
+</main>
+<footer id="kf-footer" data-by="Made by" data-links="All tools|/;Privacy|/privacy/;About|/about/;Source code|https://github.com/KianFloppa/floppa-files"
+  data-note="Your files never leave your device."></footer>
+<script src="/shared/kf-footer.js?v=3b90da8aa4" defer></script>
+</body>
+</html>

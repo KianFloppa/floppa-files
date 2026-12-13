@@ -1,0 +1,6 @@
+# Cloudflare Pages settings for floppafiles.pages.dev (project "floppafiles", built from this repo on every push to main).
+# Build command: npm run build    Output folder: site/
+# There is no server code: every tool runs in the visitor's browser.
+name = "floppafiles"
+pages_build_output_dir = "site"
+compatibility_date = "2026-12-13"
