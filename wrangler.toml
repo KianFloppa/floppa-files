@@ -1,5 +1,5 @@
-# Cloudflare Pages settings for floppafiles.pages.dev (project "floppafiles", built from this repo on every push to main).
-# Build command: npm run build    Output folder: site/
+# Cloudflare Pages settings for floppafiles.pages.dev (project "floppafiles", deployed from this repo on every push to main).
+# No build command on Cloudflare: the built site/ folder is committed (run npm run build before committing).
 # There is no server code: every tool runs in the visitor's browser.
 name = "floppafiles"
 pages_build_output_dir = "site"

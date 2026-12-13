@@ -48,7 +48,8 @@ npm run build              # copy wasm, bundle scripts, write pages
 python3 tools/serve.py     # http://127.0.0.1:8787
 ```
 
-Cloudflare Pages runs `npm run build` on every push to `main` and serves `site/`.
+The built `site/` folder is committed. Cloudflare Pages (project `floppafiles`) deploys it as it is on every push to `main`
+(no build step on Cloudflare, same as floppastreamchat), so run `npm run build` before you commit.
 
 ## Security
 
