@@ -7,6 +7,7 @@ import encAvif, { init as initAvif } from "@jsquash/avif/encode";
 import optimisePng, { init as initOxi } from "@jsquash/oxipng/optimise";
 import resize, { initResize } from "@jsquash/resize";
 import { simd, threads } from "wasm-feature-detect";
+import { fitSize } from "./image-size.js";
 
 const W = "/assets/wasm/";
 const ready = {};
@@ -65,19 +66,6 @@ async function encode(img, fmt, q) {
   ctx.putImageData(img, 0, 0);
   const raw = await (await c.convertToBlob({ type: "image/png" })).arrayBuffer();
   return optimisePng(raw, { level: 2, interlace: false, optimiseAlpha: true });
-}
-
-function fitSize(w, h, o) {
-  if (o.mode === "percent") {
-    const s = (o.percent || 100) / 100;
-    return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))];
-  }
-  let tw = o.width || 0, th = o.height || 0;
-  if (!tw && !th) return [w, h];
-  if (!tw) tw = Math.round(w * th / h);
-  else if (!th) th = Math.round(h * tw / w);
-  else if (o.fit) { const s = Math.min(tw / w, th / h); tw = Math.round(w * s); th = Math.round(h * s); }
-  return [Math.max(1, tw), Math.max(1, th)];
 }
 
 self.onmessage = async ({ data }) => {

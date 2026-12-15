@@ -99,6 +99,7 @@ function render(item) {
   info.className = "info";
   info.textContent = fmtSize(item.file.size);
   if (item.extraInfo) info.textContent += " · " + item.extraInfo;
+  if (item.estimate && !(item.result && item.result.length) && item.state !== "work") info.textContent += " · " + item.estimate;
   if (item.result && item.result.length) {
     const out = item.result.reduce((n, r) => n + r.blob.size, 0);
     if (item.result.length === 1) {
@@ -187,7 +188,8 @@ function remove(item) {
   if (item.url) URL.revokeObjectURL(item.url);
   for (const r of item.result || []) if (r.url) URL.revokeObjectURL(r.url);
   clearJoined();
-  if (tool.onFiles) tool.onFiles(items.map((x) => x.file));
+  if (tool.onFiles) tool.onFiles(items.map((x) => x.file), items);
+  applyVisible();
   updateBar();
 }
 
@@ -212,10 +214,13 @@ function addFiles(list) {
   clearJoined();
   setStatus("");
   if (tool.onFiles) tool.onFiles(items.map((x) => x.file), items);
+  applyVisible();
   updateBar();
 }
 
 export function refresh(item) { render(item); updateBar(); }
+export const getItems = () => items;
+export const isBusy = () => busy;
 
 // ---- downloads ----
 export async function downloadZip(results, name) {
@@ -380,8 +385,8 @@ export function setup(t) {
 }
 
 function applyVisible() {
-  if (!tool.visible) return;
-  const vis = tool.visible(getOpts());
+  if (!tool || !tool.visible) return;
+  const vis = tool.visible(getOpts(), items);
   for (const [k, v] of Object.entries(vis)) showOpt(k, v);
 }
 
