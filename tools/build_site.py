@@ -370,10 +370,12 @@ def tool_page(t):
     order = ' data-order="1"' if t.get("order") else ""
     if t.get("rec"):
         left = """<div class="recbox" id="rec-box" data-state="idle">
+<div class="rec-count" id="rec-count" hidden>3</div>
 <div class="rec-top"><span class="rec-dot"></span><b class="rec-time" id="rec-time">0:00.0</b><span class="err" id="rec-clip" hidden>Too loud: clipping</span></div>
 <canvas id="rec-wave" width="900" height="120" aria-hidden="true"></canvas>
 <div class="rec-meter" id="rec-meter" aria-hidden="true"><i></i></div>
 <div class="rec-acts"><button type="button" class="btn" id="rec-btn">Start recording</button> <button type="button" class="btn-line" id="rec-pause" hidden>Pause</button></div>
+<p class="rec-info muted" id="rec-info"></p>
 <p class="muted rec-key">Space starts and stops. Nothing is uploaded.</p>
 </div>
 <ul class="files takes" id="takes" aria-live="polite"></ul>"""

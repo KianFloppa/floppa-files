@@ -7,6 +7,8 @@ import { getOpts, setStatus, fmtSize } from "./common.js";
 const $ = (id) => document.getElementById(id);
 const recBtn = $("rec-btn"), pauseBtn = $("rec-pause"), timeEl = $("rec-time"), meter = $("rec-meter"), wave = $("rec-wave");
 const takesEl = $("takes"), micSel = document.querySelector('select[name="mic"]'), clipEl = $("rec-clip");
+const infoEl = $("rec-info"), countEl = $("rec-count");
+let micKey = "";   // which mic + filter setting is open; the mic stays open between takes so they start instantly
 
 let ctx = null, stream = null, node = null, src = null;
 let state = "idle";            // idle | count | rec | paused
@@ -20,28 +22,50 @@ async function listMics() {
     const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
     const keep = micSel.value;
     micSel.innerHTML = devs.map((d, i) => `<option value="${d.deviceId}">${(d.label || `Microphone ${i + 1}`).replace(/</g, "&lt;")}</option>`).join("") || '<option value="">Default microphone</option>';
-    if (keep && devs.some((d) => d.deviceId === keep)) micSel.value = keep;
+    let want = keep;
+    try { want = want || localStorage.getItem("ff-mic") || ""; } catch { /* storage off */ }
+    if (want && devs.some((d) => d.deviceId === want)) micSel.value = want;
   } catch { /* no device list: the default microphone is used */ }
 }
 
 async function openMic() {
-  const o = getOpts();
-  const clean = !!o.clean;
+  const clean = !!getOpts().clean;
+  const key = micSel.value + "|" + clean;
+  if (ctx && key === micKey) return;
+  closeMic();
   stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       deviceId: micSel.value ? { exact: micSel.value } : undefined,
       echoCancellation: clean, noiseSuppression: clean, autoGainControl: clean,
-      channelCount: { ideal: 1 }, sampleRate: { ideal: 48000 },
+      // no sample rate or channel request: the mic sends what it does best
     },
   });
-  ctx = new AudioContext({ sampleRate: stream.getAudioTracks()[0].getSettings().sampleRate || undefined, latencyHint: "interactive" });
+  const track = stream.getAudioTracks()[0], st = track.getSettings();
+  ctx = new AudioContext({ sampleRate: st.sampleRate || undefined, latencyHint: "interactive" });
   rate = ctx.sampleRate;
   await ctx.audioWorklet.addModule("/assets/rec-worklet.js");
   src = ctx.createMediaStreamSource(stream);
-  node = new AudioWorkletNode(ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 0 });
+  node = new AudioWorkletNode(ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 0, channelCountMode: "explicit", channelCount: Math.min(2, st.channelCount || 1) });
   node.port.onmessage = (e) => onBlock(e.data);
   src.connect(node);
-  listMics();  // labels appear once the browser has permission
+  micKey = key;
+  track.onended = () => { closeMic(); showInfo(); };
+  await listMics();  // names appear once the browser has permission
+  if (st.deviceId && [...micSel.options].some((o) => o.value === st.deviceId)) micSel.value = st.deviceId;
+  try { localStorage.setItem("ff-mic", micSel.value); } catch { /* storage off */ }
+  showInfo(track.label, rate, st, clean);
+  requestAnimationFrame(draw);
+}
+
+function showInfo(label, sr, st, clean) {
+  if (!label) { infoEl.textContent = "Microphone off. It opens when you start recording."; infoEl.className = "rec-info muted"; return; }
+  const khz = (sr / 1000).toFixed(sr % 1000 ? 1 : 0);
+  const filt = clean ? "voice filters on" : (st.echoCancellation || st.noiseSuppression || st.autoGainControl) ? "voice filters forced on by the browser" : "no filters";
+  const low = sr < 44100;
+  infoEl.innerHTML = "";
+  infoEl.append(`${label}: ${khz} kHz, ${(st.channelCount || 1) > 1 ? "stereo" : "mono"}, ${filt}`);
+  if (low) infoEl.append(document.createElement("br"), "Phone quality: this is a headset or Bluetooth mic. Pick your main microphone in Settings.");
+  infoEl.className = "rec-info " + (low ? "bad" : "good");
 }
 
 function closeMic() {
@@ -49,6 +73,7 @@ function closeMic() {
   stream && stream.getTracks().forEach((t) => t.stop());
   ctx && ctx.close();
   ctx = stream = node = src = null;
+  micKey = "";
 }
 
 function onBlock(block) {
@@ -70,7 +95,7 @@ function draw() {
   const db = level > 0 ? 20 * Math.log10(level) : -90;
   meter.style.setProperty("--lvl", Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + "%");
   meter.classList.toggle("hot", level > 0.89);
-  timeEl.textContent = fmtTime(frames / rate);
+  if (state !== "count") timeEl.textContent = fmtTime(frames / rate);
   clipEl.hidden = !clipped;
   const g = wave.getContext("2d"), w = wave.width, h = wave.height;
   if (state === "rec") { bars.push(level); if (bars.length > w / 3) bars.shift(); }
@@ -87,6 +112,7 @@ function setUi() {
   pauseBtn.textContent = state === "paused" ? "Resume" : "Pause";
   $("rec-box").dataset.state = state;
   micSel.disabled = state !== "idle";
+  countEl.hidden = state !== "count";
 }
 
 async function start() {
@@ -99,14 +125,14 @@ async function start() {
     return;
   }
   chunks = []; frames = 0; peak = 0; clipped = false; bars.length = 0;
-  requestAnimationFrame(draw);
   if (getOpts().countin) {
     state = "count"; setUi();
     let n = 3;
-    timeEl.textContent = String(n);
+    const show = () => { countEl.innerHTML = `<b class="tick">${n}</b>`; };
+    show();
     countTimer = setInterval(() => {
       n -= 1;
-      if (n > 0) { timeEl.textContent = String(n); return; }
+      if (n > 0) { show(); return; }
       clearInterval(countTimer); countTimer = null;
       state = "rec"; setUi();
     }, 1000);
@@ -120,8 +146,7 @@ function stop() {
   if (countTimer) { clearInterval(countTimer); countTimer = null; }
   const had = state === "rec" || state === "paused";
   state = "idle";
-  closeMic();
-  setUi();
+  setUi();   // the mic stays open (live meter) so the next take starts right away
   if (had && frames > rate * 0.2) addTake();
   else if (had) setStatus("That take was too short to keep.");
 }
@@ -199,6 +224,9 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   state === "idle" ? start() : stop();
 });
+micSel.addEventListener("change", () => { if (ctx && state === "idle") openMic().catch(() => {}); });
+document.querySelector('input[name="clean"]').addEventListener("change", () => { if (ctx && state === "idle") openMic().catch(() => {}); });
+window.addEventListener("pagehide", closeMic);
 window.addEventListener("beforeunload", (e) => { if (state === "rec" || state === "paused" || takesEl.children.length) e.preventDefault(); });
 
 if (!navigator.mediaDevices || !window.AudioWorkletNode) {
@@ -206,6 +234,7 @@ if (!navigator.mediaDevices || !window.AudioWorkletNode) {
   setStatus("This browser can't record audio. Use a current Chrome, Edge, Firefox or Safari.", true);
 } else {
   listMics();
+  showInfo();
   navigator.mediaDevices.addEventListener && navigator.mediaDevices.addEventListener("devicechange", listMics);
 }
 setUi();
