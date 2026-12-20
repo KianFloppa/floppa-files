@@ -1,0 +1,211 @@
+// Voice recorder. The microphone is read raw (no browser voice filters unless asked), sample by sample through an
+// AudioWorklet, and kept in memory; nothing is uploaded. Takes are saved as WAV (lossless), or MP3 / M4A through
+// Mediabunny like the other audio tools.
+import { Input, Output, Conversion, BlobSource, BufferTarget, ALL_FORMATS, Mp3OutputFormat, Mp4OutputFormat, canEncodeAudio } from "mediabunny";
+import { getOpts, setStatus, fmtSize } from "./common.js";
+
+const $ = (id) => document.getElementById(id);
+const recBtn = $("rec-btn"), pauseBtn = $("rec-pause"), timeEl = $("rec-time"), meter = $("rec-meter"), wave = $("rec-wave");
+const takesEl = $("takes"), micSel = document.querySelector('select[name="mic"]'), clipEl = $("rec-clip");
+
+let ctx = null, stream = null, node = null, src = null;
+let state = "idle";            // idle | count | rec | paused
+let chunks = [], frames = 0, rate = 48000, chans = 1, peak = 0, clipped = false, level = 0;
+let takeNo = 0, countTimer = null;
+
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}.${Math.floor((s * 10) % 10)}`;
+
+async function listMics() {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+    const keep = micSel.value;
+    micSel.innerHTML = devs.map((d, i) => `<option value="${d.deviceId}">${(d.label || `Microphone ${i + 1}`).replace(/</g, "&lt;")}</option>`).join("") || '<option value="">Default microphone</option>';
+    if (keep && devs.some((d) => d.deviceId === keep)) micSel.value = keep;
+  } catch { /* no device list: the default microphone is used */ }
+}
+
+async function openMic() {
+  const o = getOpts();
+  const clean = !!o.clean;
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      deviceId: micSel.value ? { exact: micSel.value } : undefined,
+      echoCancellation: clean, noiseSuppression: clean, autoGainControl: clean,
+      channelCount: { ideal: 1 }, sampleRate: { ideal: 48000 },
+    },
+  });
+  ctx = new AudioContext({ sampleRate: stream.getAudioTracks()[0].getSettings().sampleRate || undefined, latencyHint: "interactive" });
+  rate = ctx.sampleRate;
+  await ctx.audioWorklet.addModule("/assets/rec-worklet.js");
+  src = ctx.createMediaStreamSource(stream);
+  node = new AudioWorkletNode(ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 0 });
+  node.port.onmessage = (e) => onBlock(e.data);
+  src.connect(node);
+  listMics();  // labels appear once the browser has permission
+}
+
+function closeMic() {
+  try { src && src.disconnect(); node && node.port.close(); } catch { /* already closed */ }
+  stream && stream.getTracks().forEach((t) => t.stop());
+  ctx && ctx.close();
+  ctx = stream = node = src = null;
+}
+
+function onBlock(block) {
+  let p = 0;
+  for (const c of block) for (let i = 0; i < c.length; i++) { const v = Math.abs(c[i]); if (v > p) p = v; }
+  level = Math.max(p, level * 0.85);
+  if (state !== "rec") return;
+  chans = block.length;
+  chunks.push(block);
+  frames += block[0].length;
+  if (p > peak) peak = p;
+  if (p >= 0.995) clipped = true;
+}
+
+// level meter + rolling waveform, drawn only while the mic is open
+const bars = [];
+function draw() {
+  if (!ctx) { meter.style.setProperty("--lvl", "0%"); return; }
+  const db = level > 0 ? 20 * Math.log10(level) : -90;
+  meter.style.setProperty("--lvl", Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + "%");
+  meter.classList.toggle("hot", level > 0.89);
+  timeEl.textContent = fmtTime(frames / rate);
+  clipEl.hidden = !clipped;
+  const g = wave.getContext("2d"), w = wave.width, h = wave.height;
+  if (state === "rec") { bars.push(level); if (bars.length > w / 3) bars.shift(); }
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = state === "rec" ? "#ff9f43" : "#5b636d";
+  bars.forEach((v, i) => { const bh = Math.max(2, v * h); g.fillRect(i * 3, (h - bh) / 2, 2, bh); });
+  requestAnimationFrame(draw);
+}
+
+function setUi() {
+  recBtn.textContent = state === "idle" ? "Start recording" : state === "count" ? "Cancel" : "Stop and save take";
+  recBtn.classList.toggle("live", state === "rec" || state === "paused");
+  pauseBtn.hidden = !(state === "rec" || state === "paused");
+  pauseBtn.textContent = state === "paused" ? "Resume" : "Pause";
+  $("rec-box").dataset.state = state;
+  micSel.disabled = state !== "idle";
+}
+
+async function start() {
+  setStatus("");
+  try {
+    await openMic();
+  } catch (err) {
+    closeMic();
+    setStatus(err && err.name === "NotAllowedError" ? "The browser was not allowed to use the microphone. Allow it in the address bar and try again." : "No microphone could be opened: " + (err.message || err), true);
+    return;
+  }
+  chunks = []; frames = 0; peak = 0; clipped = false; bars.length = 0;
+  requestAnimationFrame(draw);
+  if (getOpts().countin) {
+    state = "count"; setUi();
+    let n = 3;
+    timeEl.textContent = String(n);
+    countTimer = setInterval(() => {
+      n -= 1;
+      if (n > 0) { timeEl.textContent = String(n); return; }
+      clearInterval(countTimer); countTimer = null;
+      state = "rec"; setUi();
+    }, 1000);
+  } else {
+    state = "rec";
+  }
+  setUi();
+}
+
+function stop() {
+  if (countTimer) { clearInterval(countTimer); countTimer = null; }
+  const had = state === "rec" || state === "paused";
+  state = "idle";
+  closeMic();
+  setUi();
+  if (had && frames > rate * 0.2) addTake();
+  else if (had) setStatus("That take was too short to keep.");
+}
+
+// ---- takes ----
+function wavBlob() {
+  const bytes = 3, n = frames;  // 24-bit, for voiceover headroom
+  const buf = new ArrayBuffer(44 + n * chans * bytes), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * chans * bytes, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, chans, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * chans * bytes, true); v.setUint16(32, chans * bytes, true); v.setUint16(34, 24, true);
+  str(36, "data"); v.setUint32(40, n * chans * bytes, true);
+  let o = 44;
+  for (const blk of chunks) {
+    const len = blk[0].length;
+    for (let i = 0; i < len; i++) {
+      for (let c = 0; c < chans; c++) {
+        const s = Math.max(-1, Math.min(1, (blk[c] || blk[0])[i]));
+        const x = Math.round(s < 0 ? s * 8388608 : s * 8388607);
+        v.setUint8(o, x & 255); v.setUint8(o + 1, (x >> 8) & 255); v.setUint8(o + 2, (x >> 16) & 255); o += 3;
+      }
+    }
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+let mp3Ready = null;
+const needMp3 = () => mp3Ready || (mp3Ready = canEncodeAudio("mp3").then(async (ok) => { if (!ok) (await import("@mediabunny/mp3-encoder")).registerMp3Encoder(); }));
+
+async function encode(wav, fmt) {
+  if (fmt === "wav") return wav;
+  if (fmt === "mp3") await needMp3();
+  const out = new Output({ format: fmt === "mp3" ? new Mp3OutputFormat() : new Mp4OutputFormat({ fastStart: "in-memory" }), target: new BufferTarget() });
+  const conv = await Conversion.init({ input: new Input({ source: new BlobSource(wav), formats: ALL_FORMATS }), output: out, audio: { bitrate: fmt === "mp3" ? 320000 : 256000 } });
+  if (!conv.isValid) throw new Error("This browser can't save that format. Pick WAV.");
+  await conv.execute();
+  return new Blob([out.target.buffer], { type: fmt === "mp3" ? "audio/mpeg" : "audio/mp4" });
+}
+
+async function addTake() {
+  takeNo += 1;
+  const secs = frames / rate, fmt = getOpts().format || "wav", wasClipped = clipped, pk = peak;
+  const d = new Date(), z = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}`;
+  const name = `Voiceover ${stamp} take ${takeNo}.${fmt}`;
+  const li = document.createElement("li");
+  li.innerHTML = `<div class="thumb">${String(takeNo).padStart(2, "0")}</div><div><div class="name"></div><div class="info"></div><audio controls preload="metadata"></audio></div><div class="acts"><a class="btn btn-small" download>Download</a><button type="button" class="x" title="Delete this take">X</button></div>`;
+  li.querySelector(".name").textContent = name;
+  const info = li.querySelector(".info");
+  info.textContent = `${fmtTime(secs)} · saving...`;
+  takesEl.prepend(li);
+  li.querySelector(".x").onclick = () => { const a = li.querySelector("a"); if (a.href) URL.revokeObjectURL(a.href); li.remove(); };
+  try {
+    const wav = wavBlob();
+    chunks = [];
+    const blob = await encode(wav, fmt);
+    const href = URL.createObjectURL(blob);
+    li.querySelector("audio").src = href;
+    const a = li.querySelector("a");
+    a.href = href; a.download = name;
+    const loud = 20 * Math.log10(pk || 1e-9);
+    info.innerHTML = `${fmtTime(secs)} · ${fmtSize(blob.size)} · loudest ${loud.toFixed(1)} dB` +
+      (wasClipped ? ' · <span class="err">too loud in places (clipped): move back a bit or turn the mic down</span>'
+        : loud < -18 ? ' · <span class="bigger">quiet: move closer or turn the mic up</span>' : ' · <span class="smaller">good level</span>');
+  } catch (err) {
+    info.innerHTML = `<span class="err">${String(err.message || err).replace(/</g, "&lt;")}</span>`;
+  }
+}
+
+recBtn.onclick = () => (state === "idle" ? start() : stop());
+pauseBtn.onclick = () => { state = state === "rec" ? "paused" : "rec"; setUi(); };
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || e.repeat || /^(INPUT|SELECT|TEXTAREA|BUTTON|AUDIO|A)$/.test(e.target.tagName)) return;
+  e.preventDefault();
+  state === "idle" ? start() : stop();
+});
+window.addEventListener("beforeunload", (e) => { if (state === "rec" || state === "paused" || takesEl.children.length) e.preventDefault(); });
+
+if (!navigator.mediaDevices || !window.AudioWorkletNode) {
+  recBtn.disabled = true;
+  setStatus("This browser can't record audio. Use a current Chrome, Edge, Firefox or Safari.", true);
+} else {
+  listMics();
+  navigator.mediaDevices.addEventListener && navigator.mediaDevices.addEventListener("devicechange", listMics);
+}
+setUi();

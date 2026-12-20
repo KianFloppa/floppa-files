@@ -17,6 +17,7 @@
 - [Convert audio](https://floppafiles.pages.dev/audio/convert/): MP3, WAV, M4A and OGG
 - [Trim audio](https://floppafiles.pages.dev/audio/trim/): Cut a part out of a song or recording
 - [Video to MP3](https://floppafiles.pages.dev/audio/extract/): Get the sound out of a video
+- [Record voice](https://floppafiles.pages.dev/audio/record/): Record a voiceover with your microphone
 
 ## PDF tools
 - [Merge PDFs](https://floppafiles.pages.dev/pdf/merge/): Join several PDFs into one

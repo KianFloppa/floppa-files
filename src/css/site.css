@@ -181,3 +181,20 @@ h3 { font: 600 19px/1.3 var(--display); margin: 0 0 6px; }
   .files .thumb { width: 44px; height: 44px; }
   .files .acts { grid-column: 1 / -1; justify-content: flex-end; }
 }
+/* voice recorder */
+.recbox { padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel2); }
+.rec-top { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.rec-dot { width: 14px; height: 14px; border-radius: 50%; background: #5b636d; }
+.recbox[data-state=rec] .rec-dot { background: #ff4d4d; animation: recblink 1s steps(2) infinite; }
+.recbox[data-state=paused] .rec-dot { background: var(--on); }
+@keyframes recblink { 50% { opacity: .25; } }
+.rec-time { font: 700 34px/1 var(--display); font-variant-numeric: tabular-nums; }
+#rec-wave { width: 100%; height: 120px; display: block; background: #15181b; border-radius: 10px; }
+.rec-meter { height: 10px; margin: 10px 0 16px; border-radius: 5px; background: linear-gradient(90deg, #3ecf6e 0 70%, #ffc94d 70% 88%, #ff4d4d 88%); position: relative; overflow: hidden; }
+.rec-meter i { position: absolute; inset: 0 0 0 var(--lvl, 0%); background: #15181b; transition: left .05s; }
+.rec-acts { display: flex; gap: 10px; flex-wrap: wrap; }
+.rec-acts .btn.live { background: #ff4d4d; color: #fff; }
+.rec-key { font-size: 14px; margin: 12px 0 0; }
+.takes audio { width: 100%; height: 36px; margin-top: 6px; }
+.takes li { grid-template-columns: 56px minmax(0, 1fr) auto; }
+.rec-top .err { color: var(--bad); font-weight: 700; font-size: 14px; }

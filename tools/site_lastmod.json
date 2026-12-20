@@ -1,90 +1,94 @@
 {
  "/": {
-  "date": "2026-12-13",
-  "hash": "747906b1ee0995e0"
+  "date": "2026-12-20",
+  "hash": "a08b15efeddbd0b5"
  },
  "/about/": {
-  "date": "2026-12-13",
-  "hash": "4d1b205f20f50530"
+  "date": "2026-12-20",
+  "hash": "fe3d4b6a9283c9ec"
  },
  "/audio/": {
-  "date": "2026-12-13",
-  "hash": "a82c7337d926f245"
+  "date": "2026-12-20",
+  "hash": "a15a62d510dc7ec9"
  },
  "/audio/convert/": {
-  "date": "2026-12-15",
-  "hash": "4938c49d7b2fe237"
+  "date": "2026-12-20",
+  "hash": "409bf38e3171c775"
  },
  "/audio/extract/": {
-  "date": "2026-12-15",
-  "hash": "0df6afb421888321"
+  "date": "2026-12-20",
+  "hash": "5e643d9c1e8dd32f"
+ },
+ "/audio/record/": {
+  "date": "2026-12-20",
+  "hash": "1de0e26be961e018"
  },
  "/audio/trim/": {
-  "date": "2026-12-15",
-  "hash": "5e75231115ae25e9"
+  "date": "2026-12-20",
+  "hash": "f846ef3e1183da93"
  },
  "/image/": {
-  "date": "2026-12-13",
-  "hash": "2afa7e85051d72d7"
+  "date": "2026-12-20",
+  "hash": "b740d3a10723b0f7"
  },
  "/image/compress/": {
-  "date": "2026-12-15",
-  "hash": "ddc1cfdd4411769a"
+  "date": "2026-12-20",
+  "hash": "3d06b2e89883dd0b"
  },
  "/image/convert/": {
-  "date": "2026-12-15",
-  "hash": "1df125fee91b88dc"
+  "date": "2026-12-20",
+  "hash": "6193eeee11015c0f"
  },
  "/image/resize/": {
-  "date": "2026-12-15",
-  "hash": "a3f3d3ffb5a1e67a"
+  "date": "2026-12-20",
+  "hash": "76ff70ca20b3021c"
  },
  "/pdf/": {
-  "date": "2026-12-13",
-  "hash": "d20e50f371085a7b"
+  "date": "2026-12-20",
+  "hash": "a6bed7ad5be0e5b9"
  },
  "/pdf/compress/": {
-  "date": "2026-12-15",
-  "hash": "52ddff8fcfe31fb3"
+  "date": "2026-12-20",
+  "hash": "156b3c506b10b260"
  },
  "/pdf/images-to-pdf/": {
-  "date": "2026-12-15",
-  "hash": "6ed1d486b8cd8090"
+  "date": "2026-12-20",
+  "hash": "790ff1f45d97014c"
  },
  "/pdf/merge/": {
-  "date": "2026-12-15",
-  "hash": "0a31f08574317cd5"
+  "date": "2026-12-20",
+  "hash": "7e0d1622945281ad"
  },
  "/pdf/split/": {
-  "date": "2026-12-15",
-  "hash": "3572e12b4f111975"
+  "date": "2026-12-20",
+  "hash": "c39b0d3486248441"
  },
  "/pdf/to-images/": {
-  "date": "2026-12-15",
-  "hash": "039ef92bc511f437"
+  "date": "2026-12-20",
+  "hash": "1da8e1cdd2f0ca4c"
  },
  "/privacy/": {
-  "date": "2026-12-15",
-  "hash": "88e4d0d4d4744266"
+  "date": "2026-12-20",
+  "hash": "a95821192697d0c7"
  },
  "/video/": {
-  "date": "2026-12-13",
-  "hash": "83af1ff9d9f29cb6"
+  "date": "2026-12-20",
+  "hash": "b0d1990961054c94"
  },
  "/video/compress/": {
-  "date": "2026-12-15",
-  "hash": "c584e73cb7b8cae8"
+  "date": "2026-12-20",
+  "hash": "9f6cfd751d31a92c"
  },
  "/video/convert/": {
-  "date": "2026-12-15",
-  "hash": "1fdc812c3e0e5511"
+  "date": "2026-12-20",
+  "hash": "c3755b938d6727b9"
  },
  "/video/to-gif/": {
-  "date": "2026-12-15",
-  "hash": "a21a08708d153d4a"
+  "date": "2026-12-20",
+  "hash": "10932be98fde3a69"
  },
  "/video/trim/": {
-  "date": "2026-12-15",
-  "hash": "621175f172f10e4f"
+  "date": "2026-12-20",
+  "hash": "9b6fbd302f17c3de"
  }
 }

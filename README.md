@@ -7,7 +7,7 @@ Live at **https://floppafiles.pages.dev**. No ads, no account, no watermark, no 
 |---|---|
 | Image | Compress, convert (JPG, PNG, WebP, AVIF), resize |
 | Video | Compress (also to a target size like 10 MB), convert (MP4, WebM, MOV, MKV), trim, video to GIF |
-| Audio | Convert (MP3, M4A, OGG, WAV), trim, video to MP3 |
+| Audio | Convert (MP3, M4A, OGG, WAV), trim, video to MP3, record voice (WAV 24-bit, MP3, M4A) |
 | PDF | Merge, split, compress, images to PDF, PDF to JPG/PNG |
 
 ## How it works
@@ -28,6 +28,8 @@ src/js/image.js          image tools page script  -> site/assets/image.js
 src/js/image-worker.js   image work in a worker   -> site/assets/image-worker.js
 src/js/media.js          video + audio tools      -> site/assets/media.js
 src/js/pdf.js            PDF tools                -> site/assets/pdf.js
+src/js/record.js         voice recorder (mic, takes, meter) -> site/assets/record.js
+src/js/rec-worklet.js    AudioWorklet that taps the mic   -> site/assets/rec-worklet.js
 tools/build_site.py      writes every page, sitemap.xml, robots.txt, llms.txt, 404.html and _headers
 tools/bundle.mjs         esbuild: bundles src/js into site/assets (chunks with content hashes)
 tools/copy_wasm.mjs      copies the .wasm codecs and the PDF.js worker/fonts into site/assets

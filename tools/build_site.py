@@ -193,6 +193,20 @@ TOOLS = [
          + seg("bitrate", "Quality", [("128", "128 kbps"), ("192", "192 kbps"), ("320", "320 kbps")], "192"),
          steps=["Drop your videos in the box.", "Pick MP3, M4A or WAV.", "Press Extract audio and download."],
          faq=[("Can I download audio from YouTube here?", "No. Floppa Files only works with files that are already on your device.")]),
+    dict(cat="audio", slug="record", tool="aud-record", nav="Record voice", rec=True, bundle="record",
+         title="Voice recorder online: record your microphone in high quality, free, no upload",
+         h1="Record voice", short="Record a voiceover with your microphone",
+         lede="Record voiceovers, voice messages and podcasts with your microphone, right in your browser. Clean, unfiltered sound, saved as WAV, MP3 or M4A.",
+         accept="", multi=False,
+         opts='<div class="opt"><label for="mic">Microphone</label><select id="mic" name="mic"><option value="">Default microphone</option></select></div>'
+         + seg("format", "Save as", [("wav", "WAV"), ("mp3", "MP3"), ("m4a", "M4A")], "wav", "WAV is lossless (24-bit), the best for voiceovers you edit later. MP3 is saved at 320 kbps.")
+         + check("countin", "Count down 3 seconds before recording", True)
+         + check("clean", "Voice filters (noise and echo removal, auto volume)", False),
+         notice="Voice filters are off by default: they can make a voice sound thin and muffled. Turn them on for calls in noisy rooms.",
+         steps=["Pick your microphone and allow the browser to use it.", "Press Start recording (or Space) and speak. Watch the meter: stay out of the red.", "Press Stop and save take, listen to it and download the best take."],
+         faq=[("Is my recording uploaded?", "No. The sound goes from your microphone into this page and stays in your browser until you download it."),
+              ("Why is my voice too quiet or clipped?", "Each take shows its loudest level. Aim for the meter to peak around three quarters. If a take says clipped, move back a bit or turn the microphone down in your system sound settings."),
+              ("Can I record several takes?", "Yes. Every take is kept in the list until you close the page, so you can record again and download the best one.")]),
     # ---------------- pdf ----------------
     dict(cat="pdf", slug="merge", tool="pdf-merge", nav="Merge PDF",
          title="Merge PDF files online for free, without uploading",
@@ -243,7 +257,7 @@ TOOLS = [
 
 RUN_LABEL = {"img-compress": "Compress", "img-convert": "Convert", "img-resize": "Resize", "vid-compress": "Compress",
              "vid-convert": "Convert", "vid-trim": "Trim", "vid-gif": "Make GIF", "aud-convert": "Convert", "aud-trim": "Trim",
-             "aud-extract": "Extract audio", "pdf-merge": "Merge", "pdf-split": "Split", "pdf-compress": "Compress",
+             "aud-extract": "Extract audio", "aud-record": "Record", "pdf-merge": "Merge", "pdf-split": "Split", "pdf-compress": "Compress",
              "pdf-images": "Make PDF", "pdf-to-img": "Convert"}
 BUNDLE = {"image": "image", "video": "media", "audio": "media", "pdf": "pdf"}
 
@@ -354,6 +368,23 @@ def tool_page(t):
                  '<div><h2>Private by design</h2><p>Your files are opened and changed by your own browser. Nothing is uploaded, nothing is stored, and there is no account. You can even turn your internet off after the page has loaded.</p></div>')
     related = "".join(f'<a class="btn-line btn-small" href="{url(o)}">{e(o["nav"])}</a>' for o in TOOLS if o is not t and o["cat"] == t["cat"])
     order = ' data-order="1"' if t.get("order") else ""
+    if t.get("rec"):
+        left = """<div class="recbox" id="rec-box" data-state="idle">
+<div class="rec-top"><span class="rec-dot"></span><b class="rec-time" id="rec-time">0:00.0</b><span class="err" id="rec-clip" hidden>Too loud: clipping</span></div>
+<canvas id="rec-wave" width="900" height="120" aria-hidden="true"></canvas>
+<div class="rec-meter" id="rec-meter" aria-hidden="true"><i></i></div>
+<div class="rec-acts"><button type="button" class="btn" id="rec-btn">Start recording</button> <button type="button" class="btn-line" id="rec-pause" hidden>Pause</button></div>
+<p class="muted rec-key">Space starts and stops. Nothing is uploaded.</p>
+</div>
+<ul class="files takes" id="takes" aria-live="polite"></ul>"""
+        run_btn = ""
+    else:
+        left = f"""<label class="drop" id="drop"><input type="file" id="file" accept="{t['accept']}"{multi}>
+<b>{drop_text}</b><span class="muted">or click to pick. Nothing is uploaded.</span><span class="btn-line btn-small pick">Choose {"files" if t["multi"] else "a file"}</span></label>
+{extra}
+<ul class="files" id="files" aria-live="polite"></ul>
+<div class="allbar" id="allbar" hidden><span class="muted" id="total"></span><span><button type="button" class="btn-line btn-small" id="clear">Clear</button> <button type="button" class="btn-line btn-small" id="zip" hidden>Download all (ZIP)</button></span></div>"""
+        run_btn = f'<button type="button" class="btn run" id="run" disabled>{RUN_LABEL[t["tool"]]}</button>' 
     body = f"""<main id="main" class="tool" data-tool="{t['tool']}"{order}>
 <div class="wrap">
 <p class="crumbs"><a href="/">{NAME}</a> / <a href="/{t['cat']}/">{c['name']}</a></p>
@@ -361,16 +392,12 @@ def tool_page(t):
 <p class="lede">{e(t['lede'])}</p>
 <div class="tool-grid">
 <div>
-<label class="drop" id="drop"><input type="file" id="file" accept="{t['accept']}"{multi}>
-<b>{drop_text}</b><span class="muted">or click to pick. Nothing is uploaded.</span><span class="btn-line btn-small pick">Choose {"files" if t["multi"] else "a file"}</span></label>
-{extra}
-<ul class="files" id="files" aria-live="polite"></ul>
-<div class="allbar" id="allbar" hidden><span class="muted" id="total"></span><span><button type="button" class="btn-line btn-small" id="clear">Clear</button> <button type="button" class="btn-line btn-small" id="zip" hidden>Download all (ZIP)</button></span></div>
+{left}
 </div>
 <form class="panel" id="opts" autocomplete="off">
 <h2>Settings</h2>
 {t['opts']}
-<button type="button" class="btn run" id="run" disabled>{RUN_LABEL[t['tool']]}</button>
+{run_btn}
 <p class="status" id="status" role="status"></p>
 {notice}
 </form>
@@ -386,7 +413,7 @@ def tool_page(t):
 </div>
 </main>
 """
-    return head(f"{t['title']} | {NAME}", desc, path, ld, [f"/assets/{BUNDLE[t['cat']]}.js"]) + header(t["cat"]) + body + foot()
+    return head(f"{t['title']} | {NAME}", desc, path, ld, [f"/assets/{t.get('bundle') or BUNDLE[t['cat']]}.js"]) + header(t["cat"]) + body + foot()
 
 
 def cat_block(k, c):
@@ -482,7 +509,7 @@ HEADERS = f"""# Security headers (generated by tools/build_site.py, edit it ther
   X-Frame-Options: SAMEORIGIN
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), interest-cohort=(), browsing-topics=()
+  Permissions-Policy: camera=(), microphone=(self), geolocation=(), payment=(), usb=(), serial=(), interest-cohort=(), browsing-topics=()
   Cross-Origin-Opener-Policy: same-origin
   X-Permitted-Cross-Domain-Policies: none
 
