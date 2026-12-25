@@ -190,7 +190,7 @@ def home():
 <p><b>Free, no ads, no account.</b> Made by KianFloppa. Support on Patreon means more time for Floppa Files and other game projects and content.</p>
 <a class="btn-line" href="{PATREON}" rel="noopener">Support on Patreon</a>
 </div></div>"""
-    page("/", "Floppa Files: free task manager for Windows and Linux", SHORT, main, ld=[APP_LD])
+    page("/", "Floppa Files: free file manager for Windows and Linux", SHORT, main, ld=[APP_LD])
 
 
 def download():

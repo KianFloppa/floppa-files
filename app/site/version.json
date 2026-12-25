@@ -1,0 +1,13 @@
+{
+  "version": "0.1.0",
+  "notes": "First version: tabs, previews, search as you type, zip built in, safe copying with Stop, undo, drag and drop, on Windows and Linux.",
+  "date": "2026-12-25",
+  "windows": {
+    "file": "FloppaFiles.exe",
+    "sha256": "4bd8ca479c48dc4d2cb8536c0158fbc0f4716283acb52e021e653563c0ae7aa2"
+  },
+  "linux": {
+    "file": "floppa-files-linux-x86_64",
+    "sha256": "917719711ef8fbc6d8e48237ea8c97ff2067b085a9786e49ebd078af300dfcb0"
+  }
+}

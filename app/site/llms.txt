@@ -1,0 +1,12 @@
+# Floppa Files
+
+> Floppa Files: a free, open-source file manager for Windows 11 and Linux, written in Rust. Tabs, previews, zip built in, true black.
+
+Version 0.1.0, updated 25 December 2026. Free and open source (MIT). Windows 10 and 11, and Linux.
+
+- [Download](https://floppafilemanager.pages.dev/download/)
+- [Features](https://floppafilemanager.pages.dev/features/)
+- [Shortcuts](https://floppafilemanager.pages.dev/shortcuts/)
+- [Patch notes](https://floppafilemanager.pages.dev/patch-notes/)
+- [Privacy policy](https://floppafilemanager.pages.dev/privacy/)
+- [Source code](https://github.com/KianFloppa/floppa-files/tree/main/app)
