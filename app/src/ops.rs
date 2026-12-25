@@ -811,6 +811,16 @@ pub mod tests {
         assert!(!there(&a) && there(&c));
         assert_eq!(turned(&turned(&step)), step);
         assert_eq!(checksum(&c, &AtomicBool::new(false)).unwrap(), "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b");
+        #[cfg(windows)]
+        {
+            let l = crate::plat::link(&c, &d.0).unwrap();
+            let raw = fs::read(&l).unwrap();
+            assert_eq!((name_of(&l).as_str(), &raw[..4]), ("c - Shortcut.lnk", &[0x4c, 0, 0, 0][..]));
+            crate::plat::set_rights(&c, true, None).unwrap();
+            assert_eq!(crate::plat::rights(&c), Some((true, None)));
+            crate::plat::set_rights(&c, false, None).unwrap();
+            assert_eq!(crate::plat::rights(&c), Some((false, None)));
+        }
         #[cfg(unix)]
         {
             let l = crate::plat::link(&c, &d.0).unwrap();
