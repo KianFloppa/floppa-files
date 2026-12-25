@@ -15,7 +15,8 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/cache@v5
         with: {path: "~/.cargo/registry\napp/target", key: "win-${{ hashFiles('app/Cargo.lock') }}"}
-      - run: cargo test --release 2>&1 | tee test.txt; grep -q 'test result: ok' test.txt
+      - run: |
+          set -o pipefail; cargo test --release 2>&1 | tee test.txt
       - run: cargo build --release
       - name: A picture of the window   # these machines have no graphics card: Mesa draws it
         shell: pwsh
