@@ -1,0 +1,61 @@
+# The file manager (app/): tests on Windows and Linux, builds both files, takes a picture of the window on Windows.
+# The results go to the branch app-build (one commit, replaced each time). Publishes nothing.
+name: app
+on:
+  workflow_dispatch: {}
+  push: {paths: ['app/**', '.github/workflows/app.yml']}
+permissions: {contents: read}
+concurrency: {group: "app-${{ github.ref }}", cancel-in-progress: true}
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: {run: {shell: bash, working-directory: app}}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with: {path: "~/.cargo/registry\napp/target", key: "win-${{ hashFiles('app/Cargo.lock') }}"}
+      - run: cargo test --release 2>&1 | tee test.txt; grep -q 'test result: ok' test.txt
+      - run: cargo build --release
+      - name: A picture of the window   # these machines have no graphics card: Mesa draws it
+        shell: pwsh
+        run: |
+          curl.exe -sL -o m.7z https://github.com/pal1000/mesa-dist-win/releases/download/25.2.6/mesa3d-25.2.6-release-msvc.7z
+          7z x m.7z -om -y | Out-Null
+          mkdir shot | Out-Null; copy target\release\FloppaFiles.exe shot\; copy m\x64\*.dll shot\
+          $d = "$env:USERPROFILE\Downloads"; "hello" > "$d\notes.txt"; copy C:\Windows\explorer.exe "$d\"; mkdir "$d\Clips" -Force | Out-Null
+          Copy-Item (Get-ChildItem C:\Windows\Web -Recurse -Filter *.jpg | Select-Object -First 5).FullName $d
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $p = Start-Process shot\FloppaFiles.exe -ArgumentList "`"$d`"" -PassThru -RedirectStandardError shot\err.txt; Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+          [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$pwd\window.png")
+          Get-Content shot\err.txt; if ($p.HasExited) { "it ended by itself: $($p.ExitCode)"; exit 1 }; "memory: $([int]($p.WorkingSet64/1MB)) MB"
+      - uses: actions/upload-artifact@v6
+        with: {name: windows, path: "app/target/release/FloppaFiles.exe\napp/window.png\napp/test.txt"}
+        if: always()
+  linux:
+    runs-on: ubuntu-22.04   # an older system, so the file also runs on older ones
+    timeout-minutes: 40
+    defaults: {run: {working-directory: app}}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with: {path: "~/.cargo/registry\napp/target", key: "linux-${{ hashFiles('app/Cargo.lock') }}"}
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libwayland-dev libxkbcommon-dev libarchive-tools ffmpeg pkg-config
+      - run: rustup update stable && cargo test --release && cargo build --release
+      - uses: actions/upload-artifact@v6
+        with: {name: linux, path: app/target/release/FloppaFiles}
+  keep:
+    needs: [windows, linux]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/download-artifact@v8
+        with: {path: out}
+      - run: |
+          cd out && find . -type f | xargs sha256sum && git init -q -b app-build && git add -A
+          git -c user.name=build -c user.email=build@users.noreply.github.com commit -q -m "Build of ${GITHUB_SHA}"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN}" | base64 -w0)" push -q -f "https://github.com/${GITHUB_REPOSITORY}" app-build
+        env: {TOKEN: "${{ github.token }}"}

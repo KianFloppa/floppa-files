@@ -1,0 +1,2499 @@
+//! The window: places on the left, one folder on the right, in true black like all Floppa apps.
+
+use crate::fsx::{self, Entry, Kind, Sort};
+use crate::icons::{self, Glyph, ACCENT};
+use crate::ops::{self, Answer, Job, Outcome, Undo};
+use crate::plat::{self, Drive, Program, Trashed};
+use crate::prefs::Prefs;
+use crate::thumbs::Thumbs;
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Modifiers, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const BG: Color32 = Color32::BLACK;
+const RAIL: Color32 = Color32::from_rgb(0x0C, 0x0C, 0x0E);
+const LINE: Color32 = Color32::from_rgb(0x24, 0x24, 0x28);
+const HOVER: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1E);
+const PICKED: Color32 = Color32::from_rgb(0x3A, 0x22, 0x1B);
+const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE8, 0xE8);
+const DIM: Color32 = Color32::from_rgb(0x94, 0x94, 0x9C);
+const ROW: f32 = 28.0;
+const HEAD: f32 = 28.0;
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Place {
+    Dir(PathBuf),
+    Trash,
+}
+
+impl Place {
+    fn dir(&self) -> Option<&Path> {
+        match self {
+            Place::Dir(p) => Some(p),
+            Place::Trash => None,
+        }
+    }
+    fn title(&self) -> String {
+        match self {
+            Place::Trash => "Trash".into(),
+            Place::Dir(p) if *p == plat::home() => "Home".into(),
+            Place::Dir(p) => ops::name_of(p),
+        }
+    }
+}
+
+struct Tab {
+    place: Place,
+    back: Vec<Place>,
+    fwd: Vec<Place>,
+    scroll: f32,
+    picked: HashSet<PathBuf>,
+}
+
+impl Tab {
+    fn new(place: Place) -> Tab {
+        Tab { place, back: vec![], fwd: vec![], scroll: 0.0, picked: HashSet::new() }
+    }
+}
+
+/// From the threads that work to the window.
+enum Msg {
+    Listed(u64, Result<Vec<Entry>, String>, Vec<Trashed>),
+    Found(u64, Vec<Entry>, bool),
+    Changed,
+    Drives(Vec<Drive>),
+    DriveOpen(Result<PathBuf, String>, bool),
+    Ask(PathBuf, PathBuf, Sender<Answer>),
+    Done(u64, What, Outcome),
+    Say(String),
+    Password(PathBuf, bool),
+    Programs(PathBuf, Vec<Program>),
+    #[cfg(target_os = "linux")]
+    Drag(plat::wl::Event),
+}
+
+/// What a finished job was, for undo and for what to select.
+enum What {
+    Transfer(bool),
+    Delete,
+    Pack,
+    Unpack,
+}
+
+struct Running {
+    id: u64,
+    job: Arc<Job>,
+    since: Instant,
+}
+
+enum Dialog {
+    Ask { from: Entry, to: Entry, reply: Sender<Answer>, all: bool },
+    Delete(Vec<PathBuf>, String),
+    EmptyTrash,
+    Password { file: PathBuf, text: String, wrong: bool },
+    Run(PathBuf),
+    New { name: String, folder: bool },
+    Info(Info),
+}
+
+struct Info {
+    e: Entry,
+    many: usize,
+    sum: Arc<(AtomicU64, AtomicU64, AtomicBool)>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Info {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+    }
+}
+
+struct Rename {
+    path: PathBuf,
+    text: String,
+    fresh: bool,
+}
+
+/// Files held with the mouse.
+struct Held {
+    files: Vec<PathBuf>,
+    /// the desktop carries them, so they can leave the window
+    outside: bool,
+}
+
+pub struct App {
+    ctx: egui::Context,
+    send: Sender<Msg>,
+    recv: Receiver<Msg>,
+    tabs: Vec<Tab>,
+    cur: usize,
+    prefs: Prefs,
+    saved: Prefs,
+    places: Vec<(String, PathBuf)>,
+    drives: Vec<Drive>,
+    /// everything in the folder, and what of it is shown
+    all: Vec<Entry>,
+    shown: Vec<Entry>,
+    trashed: HashMap<PathBuf, Trashed>,
+    error: Option<String>,
+    loading: bool,
+    round: Arc<AtomicU64>,
+    /// selected after the next reading
+    pick_next: Vec<PathBuf>,
+    see_picked: bool,
+    cursor: Option<usize>,
+    anchor: Option<usize>,
+    search: String,
+    searched: String,
+    search_since: Option<Instant>,
+    searching: bool,
+    find: Arc<AtomicU64>,
+    typing: Option<String>,
+    focus_search: bool,
+    focus_path: bool,
+    rename: Option<Rename>,
+    dialog: Option<Dialog>,
+    waiting: Vec<Msg>,
+    running: Vec<Running>,
+    next_job: u64,
+    undo: Vec<Undo>,
+    cut: HashSet<PathBuf>,
+    message: Option<(String, Instant)>,
+    thumbs: Thumbs,
+    watch: plat::Watch,
+    programs: Option<(PathBuf, Vec<Program>)>,
+    pressed_on: Option<usize>,
+    box_from: Option<Pos2>,
+    box_before: HashSet<PathBuf>,
+    held: Option<Held>,
+    /// files from another program over the window
+    over: Option<Pos2>,
+    target: Option<PathBuf>,
+    last_target: Option<PathBuf>,
+    /// X11 and Windows; on X11 what was copied is gone when this is
+    clip: Option<arboard::Clipboard>,
+    let_go: bool,
+    /// Windows kept the "button let go" for itself
+    released: bool,
+    title: String,
+    v_known: bool,
+    big_font: bool,
+    /// (columns, cell) of the last frame, for the arrow keys
+    columns: usize,
+    page: usize,
+    #[cfg(target_os = "linux")]
+    wl: Option<plat::wl::Wayland>,
+}
+
+fn fonts(ctx: &egui::Context, big: bool) {
+    let files: &[&str] = if cfg!(windows) { &["C:\\Windows\\Fonts\\segoeui.ttf"] } else { &["/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"] };
+    let more: &[&str] = if cfg!(windows) {
+        &["C:\\Windows\\Fonts\\YuGothM.ttc", "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\seguisym.ttf"]
+    } else {
+        &["/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto/NotoSansArabic-Regular.ttf", "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf"]
+    };
+    let mut d = egui::FontDefinitions::default();
+    let mut add = |name: &str, f: &str, first: bool| {
+        let Ok(b) = std::fs::read(f) else { return false };
+        d.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(b)));
+        let l = d.families.get_mut(&egui::FontFamily::Proportional).unwrap();
+        l.insert(if first { 0 } else { l.len() }, name.into());
+        true
+    };
+    files.iter().any(|f| add("ui", f, true));
+    if big {
+        // Japanese, Chinese, Korean...: 20 MB, so only when a name needs it
+        more.iter().for_each(|f| {
+            add(f, f, false);
+        });
+    }
+    ctx.set_fonts(d);
+}
+
+fn needs_big_font(s: &str) -> bool {
+    s.chars().any(|c| matches!(c as u32, 0x590..=0x1CFF | 0x2E80..=0xD7FF | 0xF900..=0xFAFF | 0xFE70..=0xFEFF | 0x20000..=0x3FFFF))
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Place, pick: Vec<PathBuf>) -> App {
+        let ctx = cc.egui_ctx.clone();
+        fonts(&ctx, false);
+        ctx.set_theme(egui::Theme::Dark);
+        ctx.all_styles_mut(|s| {
+            let v = &mut s.visuals;
+            v.panel_fill = BG;
+            v.window_fill = RAIL;
+            v.window_stroke = Stroke::new(1.0, LINE);
+            v.extreme_bg_color = Color32::from_rgb(0x14, 0x14, 0x17);
+            v.override_text_color = Some(TEXT);
+            v.selection.bg_fill = Color32::from_rgb(0x6E, 0x34, 0x24);
+            v.selection.stroke = Stroke::new(1.0, ACCENT);
+            v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x17, 0x17, 0x1A);
+            v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x26, 0x26, 0x2A);
+            v.popup_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(160) };
+            s.spacing.button_padding = vec2(12.0, 6.0);
+        });
+        let (send, recv) = channel();
+        let tell = {
+            let (send, ctx) = (send.clone(), ctx.clone());
+            move |m: Msg| {
+                let _ = send.send(m);
+                ctx.request_repaint();
+            }
+        };
+        let t = tell.clone();
+        let watch = plat::Watch::new(move || t(Msg::Changed));
+        let t = tell.clone();
+        std::thread::spawn(move || {
+            // a stick plugged in shows up within two seconds; asking costs nothing
+            let mut mark = 0;
+            for n in 0u32.. {
+                let now = plat::drives_mark();
+                if now != mark || n % 30 == 0 {
+                    mark = now;
+                    t(Msg::Drives(plat::drives()));
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+        #[cfg(target_os = "linux")]
+        let wl = {
+            use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+            match (cc.display_handle().map(|h| h.as_raw()), cc.window_handle().map(|h| h.as_raw())) {
+                // SAFETY: eframe keeps both alive until the program ends
+                (Ok(RawDisplayHandle::Wayland(d)), Ok(RawWindowHandle::Wayland(w))) => unsafe { plat::wl::Wayland::new(d.display.as_ptr(), w.surface.as_ptr(), move |e| tell(Msg::Drag(e))) },
+                _ => None,
+            }
+        };
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(RawWindowHandle::Win32(w)) = cc.window_handle().map(|h| h.as_raw()) {
+                plat::window(w.hwnd.get());
+            }
+        }
+        let prefs = Prefs::load();
+        let mut a = App {
+            thumbs: Thumbs::new(&ctx),
+            ctx,
+            send,
+            recv,
+            tabs: vec![Tab::new(start)],
+            cur: 0,
+            saved: prefs.clone(),
+            prefs,
+            places: plat::places(),
+            drives: vec![],
+            all: vec![],
+            shown: vec![],
+            trashed: HashMap::new(),
+            error: None,
+            loading: false,
+            round: Arc::default(),
+            pick_next: pick,
+            see_picked: true,
+            cursor: None,
+            anchor: None,
+            search: String::new(),
+            searched: String::new(),
+            search_since: None,
+            searching: false,
+            find: Arc::default(),
+            typing: None,
+            focus_search: false,
+            focus_path: false,
+            rename: None,
+            dialog: None,
+            waiting: vec![],
+            running: vec![],
+            next_job: 0,
+            undo: vec![],
+            cut: HashSet::new(),
+            message: None,
+            watch,
+            programs: None,
+            pressed_on: None,
+            box_from: None,
+            box_before: HashSet::new(),
+            held: None,
+            over: None,
+            target: None,
+            last_target: None,
+            clip: None,
+            let_go: false,
+            released: false,
+            title: String::new(),
+            v_known: false,
+            big_font: false,
+            columns: 1,
+            page: 10,
+            #[cfg(target_os = "linux")]
+            wl,
+        };
+        a.load();
+        a
+    }
+
+    fn teller(&self) -> impl Fn(Msg) + Send + Clone + 'static {
+        let (send, ctx) = (self.send.clone(), self.ctx.clone());
+        move |m| {
+            let _ = send.send(m);
+            ctx.request_repaint();
+        }
+    }
+
+    fn say(&mut self, m: impl Into<String>) {
+        self.message = Some((m.into(), Instant::now()));
+    }
+
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.cur]
+    }
+
+    fn place(&self) -> Place {
+        self.tab().place.clone()
+    }
+
+    fn dir(&self) -> Option<PathBuf> {
+        self.tab().place.dir().map(Path::to_path_buf)
+    }
+
+    // ------------------------------------------------------------ going places
+
+    fn go(&mut self, place: Place) {
+        let place = match place {
+            Place::Dir(p) => Place::Dir(ops::tidy(&p)),
+            t => t,
+        };
+        let cur = self.cur;
+        let t = &mut self.tabs[cur];
+        if t.place != place {
+            t.back.push(std::mem::replace(&mut t.place, place));
+            t.fwd.clear();
+        }
+        self.arrive();
+    }
+
+    fn step(&mut self, forward: bool) {
+        let cur = self.cur;
+        let t = &mut self.tabs[cur];
+        let next = if forward { t.fwd.pop() } else { t.back.pop() };
+        if let Some(p) = next {
+            let old = std::mem::replace(&mut t.place, p);
+            let came_from = old.dir().map(Path::to_path_buf);
+            if forward { t.back.push(old) } else { t.fwd.push(old) }
+            self.arrive();
+            self.pick_next.extend(came_from);
+        }
+    }
+
+    fn up(&mut self) {
+        if let Some(d) = self.dir() {
+            if let Some(p) = d.parent() {
+                self.go(Place::Dir(p.to_path_buf()));
+                self.pick_next.push(d);
+            }
+        }
+    }
+
+    fn arrive(&mut self) {
+        let cur = self.cur;
+        self.tabs[cur].scroll = 0.0;
+        self.tabs[cur].picked.clear();
+        self.stop_search();
+        self.typing = None;
+        self.rename = None;
+        self.pick_next.clear();
+        self.see_picked = true;
+        (self.cursor, self.anchor) = (None, None);
+        self.all.clear();
+        self.shown.clear();
+        self.thumbs.clear_queue();
+        self.load();
+    }
+
+    fn switch(&mut self, to: usize) {
+        self.cur = to;
+        self.stop_search();
+        self.typing = None;
+        self.rename = None;
+        (self.cursor, self.anchor) = (None, None);
+        self.all.clear();
+        self.shown.clear();
+        self.load();
+    }
+
+    fn new_tab(&mut self, p: Place) {
+        self.tabs.insert(self.cur + 1, Tab::new(p));
+        self.switch(self.cur + 1);
+    }
+
+    fn close_tab(&mut self, i: usize) {
+        if self.tabs.len() == 1 {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        self.tabs.remove(i);
+        let to = if i < self.cur { self.cur - 1 } else { self.cur.min(self.tabs.len() - 1) };
+        self.switch(to);
+    }
+
+    /// Reads the folder on another thread: a sleeping drive must not freeze the window.
+    fn load(&mut self) {
+        let round = self.round.fetch_add(1, Relaxed) + 1;
+        self.loading = true;
+        let (tell, place) = (self.teller(), self.place());
+        self.watch.follow(place.dir());
+        std::thread::spawn(move || {
+            let (r, t) = match place {
+                Place::Dir(p) => (fsx::read(&p), vec![]),
+                Place::Trash => {
+                    let t = plat::trash_list();
+                    let list = t.iter().filter_map(|t| {
+                        let mut e = Entry::of(&t.file)?;
+                        e.rename_shown(ops::name_of(&t.from));
+                        e.place = t.from.parent().unwrap_or(Path::new("")).to_string_lossy().into_owned();
+                        e.time = t.when;
+                        e.hidden = false;
+                        Some(e)
+                    });
+                    (Ok(list.collect()), t)
+                }
+            };
+            tell(Msg::Listed(round, r, t));
+        });
+    }
+
+    fn refilter(&mut self) {
+        let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(String::from).collect();
+        if words.is_empty() || self.tab().place == Place::Trash {
+            let hidden = self.prefs.hidden;
+            self.shown = self.all.iter().filter(|e| (hidden || !e.hidden) && e.has(&words)).cloned().collect();
+        }
+        fsx::sort(&mut self.shown, self.prefs.sort, self.prefs.desc);
+        if !self.big_font && self.shown.iter().any(|e| needs_big_font(&e.name)) {
+            self.big_font = true;
+            fonts(&self.ctx, true);
+        }
+        let here: HashSet<&PathBuf> = self.shown.iter().map(|e| &e.path).collect();
+        let cur = self.cur;
+        self.tabs[cur].picked.retain(|p| here.contains(p));
+        self.cursor = None;
+    }
+
+    fn listed(&mut self, r: Result<Vec<Entry>, String>, trash: Vec<Trashed>) {
+        self.loading = false;
+        match r {
+            Ok(l) => {
+                self.error = None;
+                self.all = l;
+                self.trashed = trash.into_iter().map(|t| (t.file.clone(), t)).collect();
+            }
+            Err(e) => {
+                self.all.clear();
+                self.error = Some(e);
+            }
+        }
+        if self.search.is_empty() || self.tab().place == Place::Trash {
+            self.shown.clear();
+            self.refilter();
+        }
+        self.take_picks();
+    }
+
+    fn take_picks(&mut self) {
+        let want = std::mem::take(&mut self.pick_next);
+        let found: HashSet<PathBuf> = self.shown.iter().filter(|e| want.contains(&e.path)).map(|e| e.path.clone()).collect();
+        if !found.is_empty() {
+            self.cursor = self.shown.iter().position(|e| found.contains(&e.path));
+            self.anchor = self.cursor;
+            let cur = self.cur;
+            self.tabs[cur].picked = found;
+            self.see_picked = true;
+        }
+    }
+
+    // ------------------------------------------------------------ searching
+
+    fn stop_search(&mut self) {
+        self.find.fetch_add(1, Relaxed);
+        self.search.clear();
+        self.searched.clear();
+        self.search_since = None;
+        self.searching = false;
+    }
+
+    fn search_now(&mut self) {
+        let n = self.find.fetch_add(1, Relaxed) + 1;
+        self.searched = self.search.clone();
+        self.search_since = None;
+        let cur = self.cur;
+        self.tabs[cur].scroll = 0.0;
+        self.shown.clear();
+        let words = self.search.trim().to_string();
+        let Some(dir) = self.dir().filter(|_| !words.is_empty()) else {
+            self.searching = false;
+            self.refilter();
+            return;
+        };
+        self.searching = true;
+        let (tell, find, hidden) = (self.teller(), self.find.clone(), self.prefs.hidden);
+        std::thread::spawn(move || {
+            fsx::search(&dir, &words, hidden, &mut |l| {
+                let on = find.load(Relaxed) == n;
+                if on && !l.is_empty() {
+                    tell(Msg::Found(n, l, false));
+                }
+                on
+            });
+            tell(Msg::Found(n, vec![], true));
+        });
+    }
+
+    // ------------------------------------------------------------ doing things
+
+    fn picked(&self) -> Vec<PathBuf> {
+        let p = &self.tab().picked;
+        self.shown.iter().filter(|e| p.contains(&e.path)).map(|e| e.path.clone()).collect()
+    }
+
+    fn picked_entries(&self) -> Vec<Entry> {
+        let p = &self.tab().picked;
+        self.shown.iter().filter(|e| p.contains(&e.path)).cloned().collect()
+    }
+
+    fn pick_only(&mut self, i: usize) {
+        if let Some(e) = self.shown.get(i) {
+            let p = e.path.clone();
+            let cur = self.cur;
+            self.tabs[cur].picked = HashSet::from([p]);
+            (self.cursor, self.anchor) = (Some(i), Some(i));
+        }
+    }
+
+    fn open_picked(&mut self) {
+        let list = self.picked_entries();
+        if self.tab().place == Place::Trash {
+            return self.say("Restore it first, then it can be opened");
+        }
+        if let [e] = &list[..] {
+            return self.open(&e.clone());
+        }
+        for e in list.iter().take(20) {
+            let r = if e.dir { Ok(self.tabs.push(Tab::new(Place::Dir(e.path.clone())))) } else { plat::open(&e.path) };
+            if let Err(m) = r {
+                self.say(m);
+            }
+        }
+    }
+
+    fn open(&mut self, e: &Entry) {
+        if e.dir {
+            // through a link: to the real place, or "up" would lead somewhere unexpected
+            self.go(Place::Dir(e.path.clone()));
+        } else if ops::is_packed(&e.name) && !e.name.to_lowercase().ends_with(".jar") {
+            self.unpack(&[e.path.clone()], None);
+        } else if plat::runnable(&e.path) {
+            self.dialog = Some(Dialog::Run(e.path.clone()));
+        } else if let Err(m) = plat::open(&e.path) {
+            self.say(m);
+        }
+    }
+
+    fn job(&mut self, title: String, work: impl FnOnce(&Job, &dyn Fn(Msg)) -> Option<(What, Outcome)> + Send + 'static) {
+        let id = self.next_job;
+        self.next_job += 1;
+        let job = Arc::new(Job::new(title));
+        self.running.push(Running { id, job: job.clone(), since: Instant::now() });
+        let tell = self.teller();
+        std::thread::spawn(move || {
+            let (what, out) = work(&job, &tell).unwrap_or((What::Delete, Outcome::default()));
+            tell(Msg::Done(id, what, out));
+        });
+    }
+
+    fn transfer(&mut self, files: Vec<PathBuf>, to: PathBuf, moving: bool) {
+        if files.is_empty() {
+            return;
+        }
+        let n = files.len();
+        let what = if n == 1 { ops::name_of(&files[0]) } else { format!("{n} items") };
+        let title = format!("{} {what} to {}", if moving { "Moving" } else { "Copying" }, Place::Dir(to.clone()).title());
+        self.job(title, move |job, tell| {
+            let mut always: [Option<Answer>; 2] = [None; 2];
+            let mut ask = |from: &Path, to: &Path| {
+                let dirs = from.is_dir() && to.is_dir();
+                if let Some(a) = always[dirs as usize] {
+                    return a;
+                }
+                let (send, got) = channel();
+                tell(Msg::Ask(from.to_path_buf(), to.to_path_buf(), send));
+                let a = got.recv().unwrap_or(Answer::Stop);
+                // "for all" is sent as a second answer
+                if got.recv_timeout(Duration::from_millis(50)).is_ok() {
+                    always = [Some(a); 2];
+                }
+                a
+            };
+            Some((What::Transfer(moving), ops::transfer(job, &files, &to, moving, &mut ask)))
+        });
+    }
+
+    fn done(&mut self, id: u64, what: What, out: Outcome) {
+        self.running.retain(|r| r.id != id);
+        if self.dir().is_some_and(|d| out.made.iter().any(|m| m.parent() == Some(&d))) {
+            self.pick_next = out.made.clone();
+        }
+        let undo = match what {
+            _ if out.mixed => None,
+            What::Transfer(true) => Some(Undo::Moved(out.moved.clone())).filter(|_| !out.moved.is_empty()),
+            What::Transfer(false) | What::Pack | What::Unpack => Some(Undo::Made(out.made.clone())).filter(|_| !out.made.is_empty()),
+            What::Delete => None,
+        };
+        self.undo.extend(undo);
+        match &out.errors[..] {
+            [] => {}
+            [one] => self.say(one.clone()),
+            [one, ..] => self.say(format!("{} things didn't work. {one}", out.errors.len())),
+        }
+        self.load();
+        let tell = self.teller();
+        std::thread::spawn(move || tell(Msg::Drives(plat::drives())));
+    }
+
+    fn trash(&mut self) {
+        let list = self.picked();
+        if list.is_empty() {
+            return;
+        }
+        if self.tab().place == Place::Trash {
+            return self.ask_delete();
+        }
+        match plat::trash(&list) {
+            Ok(()) => {
+                let n = list.len();
+                self.undo.push(Undo::Trashed(list));
+                self.say(format!("{} in the trash. Ctrl+Z brings {} back.", if n == 1 { "It is".into() } else { format!("{n} items are") }, if n == 1 { "it" } else { "them" }));
+            }
+            Err(e) => {
+                let left: Vec<PathBuf> = list.into_iter().filter(|p| ops::there(p)).collect();
+                self.dialog = Some(Dialog::Delete(left, format!("It can't go to the trash: {e}")));
+            }
+        }
+        self.load();
+    }
+
+    fn ask_delete(&mut self) {
+        let l = self.picked();
+        if !l.is_empty() {
+            self.dialog = Some(Dialog::Delete(l, String::new()));
+        }
+    }
+
+    fn delete(&mut self, list: Vec<PathBuf>) {
+        let t: Vec<Trashed> = list.iter().filter_map(|p| self.trashed.get(p).cloned()).collect();
+        let title = format!("Deleting {} item{}", list.len(), if list.len() == 1 { "" } else { "s" });
+        self.job(title, move |job, _| Some((What::Delete, if t.is_empty() { ops::delete(job, &list) } else { plat::trash_delete(&t, job) })));
+    }
+
+    fn restore(&mut self) {
+        let t: Vec<Trashed> = self.picked().iter().filter_map(|p| self.trashed.get(p).cloned()).collect();
+        match plat::restore(&t) {
+            Ok(()) => self.say(if t.len() == 1 { format!("Back in {}", Place::Dir(t[0].from.parent().unwrap_or(Path::new("/")).into()).title()) } else { format!("{} items are back", t.len()) }),
+            Err(e) => self.say(e),
+        }
+        self.load();
+    }
+
+    fn undo(&mut self) {
+        let Some(u) = self.undo.pop() else { return self.say("Nothing to undo") };
+        let r = ops::undo(&u);
+        if let Undo::Moved(l) = &u {
+            self.pick_next = l.iter().map(|m| m.0.clone()).collect();
+        }
+        self.say(r.unwrap_or_else(|e| format!("Couldn't undo: {e}")));
+        self.load();
+    }
+
+    fn unpack(&mut self, files: &[PathBuf], password: Option<String>) {
+        for f in files {
+            let (f, password) = (f.clone(), password.clone());
+            self.job(format!("Unpacking {}", ops::name_of(&f)), move |job, tell| {
+                let into = f.parent()?;
+                let mut out = Outcome::default();
+                match ops::unpack(job, &f, into, password.as_deref()) {
+                    Ok(p) => out.made.push(p),
+                    Err(e) if e == "PASSWORD" => tell(Msg::Password(f.clone(), password.is_some())),
+                    Err(e) if e.is_empty() => {}
+                    Err(e) => out.errors.push(e),
+                }
+                Some((What::Unpack, out))
+            });
+        }
+    }
+
+    fn pack(&mut self) {
+        let l = self.picked();
+        self.job("Making a zip file".into(), move |job, _| {
+            let mut out = Outcome::default();
+            match ops::pack(job, &l) {
+                Ok(p) => out.made.push(p),
+                Err(e) if e.is_empty() => {}
+                Err(e) => out.errors.push(e),
+            }
+            Some((What::Pack, out))
+        });
+    }
+
+    fn start_rename(&mut self) {
+        if let [p] = &self.picked()[..] {
+            if self.tab().place != Place::Trash {
+                self.rename = Some(Rename { text: ops::name_of(p), path: p.clone(), fresh: true });
+                self.see_picked = true;
+            }
+        }
+    }
+
+    fn finish_rename(&mut self, r: Rename) {
+        let name = r.text.trim().to_string();
+        if name == ops::name_of(&r.path) {
+            return;
+        }
+        if let Some(e) = ops::bad_name(&name) {
+            return self.say(e);
+        }
+        let to = r.path.with_file_name(&name);
+        match ops::rename_new(&r.path, &to) {
+            Ok(()) => {
+                self.undo.push(Undo::Moved(vec![(r.path, to.clone())]));
+                self.pick_next = vec![to];
+                if self.search.is_empty() { self.load() } else { self.search_now() }
+            }
+            Err(e) => self.say(ops::plain(&e)),
+        }
+    }
+
+    fn make(&mut self, name: &str, folder: bool) {
+        let Some(d) = self.dir() else { return };
+        if let Some(e) = ops::bad_name(name.trim()) {
+            return self.say(e);
+        }
+        let p = d.join(name.trim());
+        let r = if folder { std::fs::create_dir(&p) } else { std::fs::File::options().write(true).create_new(true).open(&p).map(|_| ()) };
+        match r {
+            Ok(()) => {
+                self.undo.push(Undo::Made(vec![p.clone()]));
+                self.stop_search();
+                self.pick_next = vec![p];
+                self.load();
+            }
+            Err(e) => self.say(ops::plain(&e)),
+        }
+    }
+
+    // ------------------------------------------------------------ copy and paste
+
+    fn copy(&mut self, cut: bool) {
+        let l = self.picked();
+        if l.is_empty() || self.tab().place == Place::Trash {
+            return;
+        }
+        self.cut = if cut { l.iter().cloned().collect() } else { HashSet::new() };
+        #[cfg(target_os = "linux")]
+        if let Some(w) = &self.wl {
+            w.copy(&l, cut);
+            return self.say(count(l.len(), if cut { "cut, ready to paste" } else { "copied, ready to paste" }));
+        }
+        let r = arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&l).map(|_| c));
+        match r.map(|c| self.clip = Some(c)) {
+            Ok(()) => self.say(count(l.len(), if cut { "cut, ready to paste" } else { "copied, ready to paste" })),
+            Err(e) => self.say(format!("Couldn't copy: {e}")),
+        }
+    }
+
+    fn paste(&mut self) {
+        let Some(to) = self.dir() else { return };
+        #[cfg(target_os = "linux")]
+        let got = match &self.wl {
+            Some(w) => w.paste(),
+            None => clip_files(&self.cut),
+        };
+        #[cfg(not(target_os = "linux"))]
+        let got = clip_files(&self.cut);
+        match got {
+            Some((files, cut)) => {
+                if cut {
+                    self.cut.clear();
+                    #[cfg(target_os = "linux")]
+                    if let Some(w) = &self.wl {
+                        w.clear();
+                    }
+                }
+                self.transfer(files, to, cut);
+            }
+            None => self.paste_picture(to),
+        }
+    }
+
+    /// A screenshot on the clipboard becomes a file.
+    fn paste_picture(&mut self, to: PathBuf) {
+        let Ok(i) = arboard::Clipboard::new().and_then(|mut c| c.get_image()) else { return self.say("There are no files to paste") };
+        let Some(i) = image::RgbaImage::from_raw(i.width as u32, i.height as u32, i.bytes.into_owned()) else { return };
+        let p = ops::free_name(&to, "Picture.png", false);
+        match i.save(&p) {
+            Ok(()) => {
+                self.undo.push(Undo::Made(vec![p.clone()]));
+                self.pick_next = vec![p];
+                self.load();
+            }
+            Err(e) => self.say(format!("Couldn't save the picture: {e}")),
+        }
+    }
+
+    // ------------------------------------------------------------ dragging
+
+    fn drag_out(&mut self, files: Vec<PathBuf>) {
+        #[cfg(target_os = "linux")]
+        if let Some(w) = &self.wl {
+            w.drag(&files);
+            self.held = Some(Held { files, outside: true });
+            return;
+        }
+        #[cfg(windows)]
+        {
+            // returns when it is over; a drop into this window comes back as a dropped file
+            plat::drag(&files);
+            self.released = true;
+            return;
+        }
+        #[allow(unreachable_code)]
+        {
+            self.held = Some(Held { files, outside: false });
+        }
+    }
+
+    /// Move or copy, as every file manager does: same drive moves, another drive copies, Ctrl and Shift decide.
+    fn moves(&self, files: &[PathBuf], to: &Path) -> bool {
+        let m = self.ctx.input(|i| i.modifiers);
+        if m.ctrl || m.shift {
+            return m.shift;
+        }
+        files.first().is_some_and(|f| plat::same_drive(f, to))
+    }
+
+    fn drop_on(&mut self, files: Vec<PathBuf>, to: PathBuf, moving: Option<bool>) {
+        // letting go where it was picked up is a change of mind, not a copy
+        if files.iter().all(|f| f.parent() == Some(&to) || *f == to) {
+            return;
+        }
+        let moving = moving.unwrap_or_else(|| self.moves(&files, &to));
+        if to == trash_mark() {
+            let cur = self.cur;
+            if files.iter().all(|f| self.shown.iter().any(|e| e.path == *f)) {
+                self.tabs[cur].picked = files.into_iter().collect();
+                self.trash();
+            }
+            return;
+        }
+        self.transfer(files, to, moving);
+    }
+
+    /// Something a file can be dropped on, drawn by the caller. True while it is the target.
+    fn drop_target(&mut self, r: Rect, to: &Path) -> bool {
+        let at = match (&self.held, self.over) {
+            (_, Some(p)) => Some(p),
+            (Some(h), None) if !h.outside => self.ctx.pointer_latest_pos(),
+            _ => None,
+        };
+        let on = at.is_some_and(|p| r.contains(p)) && self.held.as_ref().is_none_or(|h| !h.files.iter().any(|f| f == to));
+        if on {
+            self.target = Some(to.to_path_buf());
+        }
+        on
+    }
+
+    // ------------------------------------------------------------ messages
+
+    fn hear(&mut self) {
+        while let Ok(m) = self.recv.try_recv() {
+            self.heard(m);
+        }
+        // one question at a time
+        if self.dialog.is_none() && !self.waiting.is_empty() {
+            let m = self.waiting.remove(0);
+            self.heard(m);
+        }
+    }
+
+    fn heard(&mut self, m: Msg) {
+        match m {
+            Msg::Listed(n, r, t) if n == self.round.load(Relaxed) => self.listed(r, t),
+            Msg::Listed(..) => {}
+            Msg::Found(n, l, end) if n == self.find.load(Relaxed) => {
+                self.shown.extend(l);
+                self.searching = !end;
+                let picked = std::mem::take(&mut self.pick_next);
+                self.refilter();
+                self.pick_next = picked;
+                if end {
+                    self.take_picks();
+                }
+            }
+            Msg::Found(..) => {}
+            Msg::Changed => {
+                if self.search.is_empty() {
+                    self.load();
+                }
+            }
+            Msg::Drives(d) => self.drives = d,
+            Msg::DriveOpen(Ok(p), tab) => {
+                if tab { self.new_tab(Place::Dir(p)) } else { self.go(Place::Dir(p)) }
+            }
+            Msg::DriveOpen(Err(e), _) | Msg::Say(e) => self.say(e),
+            Msg::Done(id, what, out) => self.done(id, what, out),
+            Msg::Programs(p, l) => self.programs = Some((p, l)),
+            m @ (Msg::Ask(..) | Msg::Password(..)) if self.dialog.is_some() => self.waiting.push(m),
+            Msg::Ask(from, to, reply) => match (Entry::of(&from), Entry::of(&to)) {
+                (Some(from), Some(to)) => self.dialog = Some(Dialog::Ask { from, to, reply, all: false }),
+                _ => {
+                    let _ = reply.send(Answer::Skip);
+                }
+            },
+            Msg::Password(file, wrong) => self.dialog = Some(Dialog::Password { file, text: String::new(), wrong }),
+            #[cfg(target_os = "linux")]
+            Msg::Drag(e) => {
+                use plat::wl::Event::*;
+                match e {
+                    Over(x, y) => self.over = Some(pos2(x, y)),
+                    Left => self.over = None,
+                    Dropped(..) => {}
+                    DragEnd => self.held = None,
+                    NotCut => self.cut.clear(),
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ keys
+
+    /// Ctrl+V with only files on the clipboard: the window toolkit swallows the press, because it knows no files. What is
+    /// left is a V that is let go without ever having been pressed.
+    fn silent_paste(&mut self, ctx: &egui::Context) -> bool {
+        let mut paste = false;
+        ctx.input(|i| {
+            for e in &i.events {
+                match e {
+                    egui::Event::Key { key: Key::V, pressed: true, .. } | egui::Event::Paste(_) | egui::Event::PasteImage(_) => self.v_known = true,
+                    egui::Event::Key { key: Key::V, pressed: false, .. } => paste |= !std::mem::take(&mut self.v_known),
+                    egui::Event::WindowFocused(_) => self.v_known = false,
+                    _ => {}
+                }
+            }
+        });
+        paste
+    }
+
+    fn keys(&mut self, ctx: &egui::Context) {
+        let silent = self.silent_paste(ctx);
+        if self.dialog.is_some() || self.rename.is_some() {
+            return;
+        }
+        let ctrl = Modifiers::COMMAND;
+        let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        if hit(ctrl, Key::T) {
+            self.new_tab(self.place());
+        }
+        if hit(ctrl, Key::W) {
+            self.close_tab(self.cur);
+        }
+        // the longer one first: Ctrl+N also fits Ctrl+Shift+N
+        if hit(ctrl | Modifiers::SHIFT, Key::N) {
+            self.new_folder();
+        }
+        if hit(ctrl, Key::N) {
+            self.new_window();
+        }
+        if hit(ctrl, Key::F) {
+            self.focus_search = true;
+        }
+        if hit(ctrl, Key::L) {
+            self.edit_path();
+        }
+        if hit(Modifiers::CTRL, Key::Tab) {
+            self.switch((self.cur + 1) % self.tabs.len());
+        }
+        if hit(Modifiers::ALT, Key::ArrowLeft) || ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1)) {
+            self.step(false);
+        }
+        if hit(Modifiers::ALT, Key::ArrowRight) || ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra2)) {
+            self.step(true);
+        }
+        if hit(Modifiers::ALT, Key::ArrowUp) {
+            self.up();
+        }
+        if hit(Modifiers::NONE, Key::F5) {
+            self.load();
+        }
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        if hit(ctrl, Key::H) {
+            self.prefs.hidden = !self.prefs.hidden;
+            self.refilter();
+        }
+        if hit(ctrl, Key::A) {
+            let all = self.shown.iter().map(|e| e.path.clone()).collect();
+            let cur = self.cur;
+            self.tabs[cur].picked = all;
+        }
+        if hit(ctrl, Key::Z) {
+            self.undo();
+        }
+        if hit(ctrl, Key::Num1) {
+            self.prefs.grid = true;
+        }
+        if hit(ctrl, Key::Num2) {
+            self.prefs.grid = false;
+        }
+        for (k, by) in [(Key::Plus, 16.0), (Key::Equals, 16.0), (Key::Minus, -16.0)] {
+            if hit(ctrl, k) {
+                self.prefs.zoom = (self.prefs.zoom + by).clamp(48.0, 256.0);
+            }
+        }
+        if hit(Modifiers::SHIFT, Key::Delete) {
+            self.ask_delete();
+        }
+        if hit(Modifiers::NONE, Key::Delete) {
+            self.trash();
+        }
+        if hit(Modifiers::NONE, Key::F2) {
+            self.start_rename();
+        }
+        if hit(Modifiers::ALT, Key::Enter) {
+            self.info();
+        }
+        if hit(Modifiers::NONE, Key::Enter) {
+            self.open_picked();
+        }
+        if hit(Modifiers::NONE, Key::Backspace) {
+            self.up();
+        }
+        if hit(Modifiers::NONE, Key::Escape) {
+            if !self.search.is_empty() {
+                self.stop_search();
+                self.refilter();
+            } else {
+                let cur = self.cur;
+                self.tabs[cur].picked.clear();
+                self.cut.clear();
+            }
+        }
+        let cols = if self.prefs.grid { self.columns as isize } else { 1 };
+        let page = self.page as isize * cols;
+        let far = self.shown.len() as isize;
+        let moves = [(Key::ArrowDown, cols), (Key::ArrowUp, -cols), (Key::PageDown, page), (Key::PageUp, -page), (Key::Home, -far), (Key::End, far)];
+        for (k, by) in moves.into_iter().chain(self.prefs.grid.then_some([(Key::ArrowRight, 1), (Key::ArrowLeft, -1)]).into_iter().flatten()) {
+            let shift = hit(Modifiers::SHIFT, k);
+            if (shift || hit(Modifiers::NONE, k)) && far > 0 {
+                let to = self.cursor.map_or(0, |c| (c as isize + by).clamp(0, far - 1) as usize);
+                self.see_picked = true;
+                if shift {
+                    self.pick_range(to, false);
+                } else {
+                    self.pick_only(to);
+                }
+            }
+        }
+        // copy, cut, paste come as events of their own; paste says nothing when only files are on the clipboard
+        let (mut copy, mut cut, mut paste, mut typed) = (false, false, silent, String::new());
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                match e {
+                    egui::Event::Copy => copy = true,
+                    egui::Event::Cut => cut = true,
+                    egui::Event::Paste(_) | egui::Event::PasteImage(_) => paste = true,
+                    egui::Event::Text(t) if !t.starts_with(char::is_whitespace) => typed += t,
+                    _ => return true,
+                }
+                false
+            });
+        });
+        if copy || cut {
+            self.copy(cut);
+        }
+        if paste {
+            self.paste();
+        }
+        if !typed.is_empty() {
+            self.search += &typed;
+            self.focus_search = true;
+            self.search_since = Some(Instant::now());
+        }
+    }
+
+    fn pick_range(&mut self, to: usize, add: bool) {
+        let from = self.anchor.unwrap_or(to).min(self.shown.len().saturating_sub(1));
+        let range: HashSet<PathBuf> = self.shown[from.min(to)..=from.max(to)].iter().map(|e| e.path.clone()).collect();
+        let cur = self.cur;
+        if add {
+            self.tabs[cur].picked.extend(range);
+        } else {
+            self.tabs[cur].picked = range;
+        }
+        self.anchor = Some(from);
+        self.cursor = Some(to);
+    }
+
+    fn new_window(&mut self) {
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap_or("FloppaFiles".into()));
+        c.args(self.dir());
+        if let Ok(mut child) = c.spawn() {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+
+    fn new_folder(&mut self) {
+        if let Some(d) = self.dir() {
+            self.dialog = Some(Dialog::New { name: ops::name_of(&ops::free_name(&d, "New folder", true)), folder: true });
+        }
+    }
+
+    fn edit_path(&mut self) {
+        self.typing = Some(self.dir().map_or_else(String::new, |d| d.to_string_lossy().into_owned()));
+        self.focus_path = true;
+    }
+
+    fn typed_path(&mut self, t: &str) {
+        let t = t.trim().trim_matches('"');
+        if t.contains("://") && !t.starts_with("file://") {
+            if let Err(e) = plat::open_address(t) {
+                self.say(e);
+            }
+            return;
+        }
+        let p = match t.strip_prefix('~') {
+            Some(r) => plat::home().join(r.trim_start_matches(['/', '\\'])),
+            None => plat::typed(t).unwrap_or_else(|| self.dir().unwrap_or_else(plat::home).join(t)),
+        };
+        if p.is_dir() {
+            self.go(Place::Dir(p));
+        } else if p.exists() {
+            let dir = p.parent().unwrap_or(Path::new("/")).to_path_buf();
+            self.go(Place::Dir(dir));
+            self.pick_next.push(p);
+        } else {
+            self.say(format!("There is no \"{t}\""));
+        }
+    }
+
+    fn info(&mut self) {
+        let list = self.picked_entries();
+        let e = match list.first().cloned().or_else(|| self.dir().and_then(|d| Entry::of(&d))) {
+            Some(e) => e,
+            None => return,
+        };
+        let sum: Arc<(AtomicU64, AtomicU64, AtomicBool)> = Arc::default();
+        let stop: Arc<AtomicBool> = Arc::default();
+        let paths: Vec<PathBuf> = if list.is_empty() { vec![e.path.clone()] } else { list.iter().map(|e| e.path.clone()).collect() };
+        let (s, st, ctx) = (sum.clone(), stop.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let (b, n) = ops::measure(&paths, &st);
+            s.0.store(b, Relaxed);
+            s.1.store(n, Relaxed);
+            s.2.store(true, Relaxed);
+            ctx.request_repaint();
+        });
+        self.dialog = Some(Dialog::Info(Info { e, many: list.len(), sum, stop }));
+    }
+
+    fn open_drive(&mut self, d: &Drive, tab: bool) {
+        if let Some(p) = &d.at {
+            return if tab { self.new_tab(Place::Dir(p.clone())) } else { self.go(Place::Dir(p.clone())) };
+        }
+        self.say(format!("Opening {}...", d.name));
+        let (tell, id) = (self.teller(), d.id.clone());
+        std::thread::spawn(move || {
+            let r = plat::mount(&id);
+            tell(Msg::Drives(plat::drives()));
+            tell(Msg::DriveOpen(r, tab));
+        });
+    }
+
+    fn eject(&mut self, d: Drive) {
+        // the window must not be the program that keeps it busy
+        if let Some(at) = &d.at {
+            for i in 0..self.tabs.len() {
+                if self.tabs[i].place.dir().is_some_and(|p| p.starts_with(at)) {
+                    self.tabs[i].place = Place::Dir(plat::home());
+                    if i == self.cur {
+                        self.arrive();
+                    }
+                }
+            }
+        }
+        self.say(format!("Finishing {}, don't unplug it yet...", d.name));
+        let tell = self.teller();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let r = plat::eject(&d);
+            tell(Msg::Drives(plat::drives()));
+            tell(Msg::Say(match r {
+                Ok(()) if d.removable => format!("{} can be unplugged now", d.name),
+                Ok(()) => format!("{} is closed", d.name),
+                Err(e) => e,
+            }));
+        });
+    }
+
+    // ------------------------------------------------------------ the rail on the left
+
+    fn rail(&mut self, ui: &mut Ui) {
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(8.0);
+            for (name, p) in self.places.clone() {
+                let g = match name.as_str() {
+                    "Home" => Glyph::Home,
+                    "Desktop" => Glyph::Desktop,
+                    "Downloads" => Glyph::Download,
+                    "Documents" => Glyph::Document,
+                    "Pictures" => Glyph::Picture,
+                    "Videos" => Glyph::Video,
+                    "Music" => Glyph::Music,
+                    _ => Glyph::Games,
+                };
+                self.rail_place(ui, g, &name, &p);
+            }
+            let mut unpin = None;
+            if !self.prefs.pins.is_empty() {
+                rail_title(ui, "Pinned");
+            }
+            for p in self.prefs.pins.clone() {
+                let r = self.rail_place(ui, Glyph::Pin, &ops::name_of(&p), &p);
+                r.context_menu(|ui| {
+                    if ui.button("Remove from here").clicked() {
+                        unpin = Some(p.clone());
+                    }
+                });
+            }
+            if let Some(p) = unpin {
+                self.prefs.pins.retain(|x| *x != p);
+            }
+            rail_title(ui, "Drives");
+            for d in self.drives.clone() {
+                self.rail_drive(ui, &d);
+            }
+            ui.add_space(10.0);
+            let on = self.tab().place == Place::Trash;
+            let (r, resp) = rail_row(ui, 32.0);
+            let target = self.drop_target(r, &trash_mark());
+            rail_paint(ui, r, on, resp.hovered() || target);
+            icons::glyph(ui.painter(), Glyph::Trash, pos2(r.left() + 26.0, r.center().y), if on { TEXT } else { DIM });
+            ui.painter().text(pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, "Trash", FontId::proportional(14.0), TEXT);
+            if resp.clicked() {
+                self.go(Place::Trash);
+            }
+            resp.context_menu(|ui| {
+                if ui.button("Empty the trash").clicked() {
+                    self.dialog = Some(Dialog::EmptyTrash);
+                }
+            });
+            ui.add_space(8.0);
+        });
+    }
+
+    fn rail_place(&mut self, ui: &mut Ui, g: Glyph, name: &str, p: &Path) -> egui::Response {
+        let on = self.tab().place.dir() == Some(p);
+        let (r, resp) = rail_row(ui, 32.0);
+        let target = self.drop_target(r, p);
+        rail_paint(ui, r, on, resp.hovered() || target);
+        icons::glyph(ui.painter(), g, pos2(r.left() + 26.0, r.center().y), if on || target { ACCENT } else { DIM });
+        line_text(ui, pos2(r.left() + 46.0, r.center().y), r.width() - 56.0, name, 14.0, TEXT);
+        if resp.clicked() {
+            self.go(Place::Dir(p.to_path_buf()));
+        }
+        if resp.middle_clicked() {
+            self.new_tab(Place::Dir(p.to_path_buf()));
+        }
+        resp
+    }
+
+    fn rail_drive(&mut self, ui: &mut Ui, d: &Drive) {
+        let on = d.at.as_deref().is_some_and(|a| self.tab().place.dir() == Some(a));
+        let (r, resp) = rail_row(ui, if d.at.is_some() { 46.0 } else { 32.0 });
+        let target = d.at.as_deref().is_some_and(|a| self.drop_target(r, a));
+        rail_paint(ui, r, on, resp.hovered() || target);
+        let y = if d.at.is_some() { r.top() + 15.0 } else { r.center().y };
+        let can_eject = d.at.is_some() && d.at.as_deref() != Some(&plat::computer()) && (d.removable || !cfg!(windows));
+        icons::glyph(ui.painter(), if d.removable { Glyph::Stick } else { Glyph::Drive }, pos2(r.left() + 26.0, y + 1.0), if on { ACCENT } else { DIM });
+        line_text(ui, pos2(r.left() + 46.0, y), r.width() - if can_eject { 84.0 } else { 58.0 }, &d.name, 14.0, if d.at.is_some() { TEXT } else { DIM });
+        if d.at.is_some() && d.total > 0 {
+            let bar = Rect::from_min_size(pos2(r.left() + 46.0, r.top() + 27.0), vec2(r.width() - 62.0, 4.0));
+            let used = 1.0 - d.free as f32 / d.total as f32;
+            ui.painter().rect_filled(bar, 2.0, LINE);
+            let col = if used > 0.95 { Color32::from_rgb(0xFF, 0x5C, 0x5C) } else if used > 0.88 { Color32::from_rgb(0xF5, 0xC5, 0x42) } else { ACCENT };
+            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * used.clamp(0.0, 1.0), 4.0)), 2.0, col);
+            ui.painter().text(pos2(bar.left(), r.top() + 38.5), Align2::LEFT_CENTER, format!("{} free", fsx::size(d.free)), FontId::proportional(10.5), DIM);
+        }
+        let mut eject = false;
+        if can_eject {
+            let b = Rect::from_center_size(pos2(r.right() - 22.0, y), vec2(24.0, 24.0));
+            let br = ui.interact(b, ui.scope_id().with(("eject", &d.id)), Sense::click()).on_hover_text(if d.removable { "Finish, so it can be unplugged" } else { "Close this drive" });
+            icons::glyph(ui.painter(), Glyph::Eject, b.center(), if br.hovered() { TEXT } else { DIM });
+            eject = br.clicked();
+        }
+        if eject {
+            self.eject(d.clone());
+        } else if resp.clicked() || resp.middle_clicked() {
+            self.open_drive(d, resp.middle_clicked());
+        }
+    }
+
+    // ------------------------------------------------------------ the top
+
+    fn tab_row(&mut self, ui: &mut Ui) {
+        let (mut go, mut close) = (None, None);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let w = ((ui.available_width() - 40.0) / self.tabs.len() as f32 - 4.0).clamp(60.0, 200.0);
+            for i in 0..self.tabs.len() {
+                let on = i == self.cur;
+                let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+                let p = self.tabs[i].place.dir().map(Path::to_path_buf);
+                let target = p.is_some_and(|p| self.drop_target(r, &p));
+                ui.painter().rect_filled(r, 6.0, if on { HOVER } else if resp.hovered() || target { RAIL } else { BG });
+                if on {
+                    ui.painter().rect_filled(Rect::from_min_max(pos2(r.left() + 8.0, r.bottom() - 2.0), pos2(r.right() - 8.0, r.bottom())), 1.0, ACCENT);
+                }
+                line_text(ui, pos2(r.left() + 10.0, r.center().y), w - 36.0, &self.tabs[i].place.title(), 13.0, if on { TEXT } else { DIM });
+                let x = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), vec2(20.0, 20.0));
+                let xr = ui.interact(x, ui.scope_id().with(("x", i)), Sense::click());
+                if xr.hovered() {
+                    ui.painter().rect_filled(x, 4.0, LINE);
+                }
+                icons::glyph(ui.painter(), Glyph::Close, x.center(), if xr.hovered() { TEXT } else { DIM });
+                if xr.clicked() || resp.middle_clicked() {
+                    close = Some(i);
+                } else if resp.clicked() {
+                    go = Some(i);
+                }
+            }
+            if tool(ui, Glyph::Plus, true, false, "New tab (Ctrl+T)").clicked() {
+                let p = self.place();
+                self.tabs.push(Tab::new(p));
+                go = Some(self.tabs.len() - 1);
+            }
+        });
+        if let Some(i) = close {
+            self.close_tab(i);
+        } else if let Some(i) = go {
+            self.switch(i);
+        }
+        ui.add_space(4.0);
+    }
+
+    fn bar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let t = self.tab();
+            let (b, f, u) = (!t.back.is_empty(), !t.fwd.is_empty(), t.place.dir().is_some_and(|d| d.parent().is_some()));
+            if tool(ui, Glyph::Back, b, false, "Back (Alt+Left)").clicked() {
+                self.step(false);
+            }
+            if tool(ui, Glyph::Forward, f, false, "Forward (Alt+Right)").clicked() {
+                self.step(true);
+            }
+            if tool(ui, Glyph::Up, u, false, "Up one folder (Backspace)").clicked() {
+                self.up();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let more = tool(ui, Glyph::More, true, false, "More");
+                egui::Popup::menu(&more).show(|ui| self.more_menu(ui));
+                if tool(ui, Glyph::List, true, !self.prefs.grid, "List (Ctrl+2)").clicked() {
+                    self.prefs.grid = false;
+                }
+                if tool(ui, Glyph::Grid, true, self.prefs.grid, "Pictures (Ctrl+1)").clicked() {
+                    self.prefs.grid = true;
+                }
+                if tool(ui, Glyph::NewFolder, self.dir().is_some(), false, "New folder (Ctrl+Shift+N)").clicked() {
+                    self.new_folder();
+                }
+                ui.add_space(4.0);
+                let hint = "Search here and below";
+                let e = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(hint).desired_width((ui.available_width() - 200.0).clamp(90.0, 200.0)).margin(egui::Margin::symmetric(10, 7)));
+                if std::mem::take(&mut self.focus_search) {
+                    e.request_focus();
+                    // typing goes on after what is there
+                    if let Some(mut s) = egui::TextEdit::load_state(ui.ctx(), e.id) {
+                        s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.search.chars().count()))));
+                        s.store(ui.ctx(), e.id);
+                    }
+                }
+                if e.changed() {
+                    self.search_since = Some(Instant::now());
+                }
+                if e.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown)) || e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    e.surrender_focus();
+                    self.pick_only(0);
+                }
+                if e.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                    self.stop_search();
+                    self.refilter();
+                }
+                ui.add_space(4.0);
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+                self.path(ui, r, resp);
+            });
+        });
+        if let Some(t) = self.search_since {
+            // a moment after the last letter
+            if t.elapsed() > Duration::from_millis(180) {
+                if self.search != self.searched {
+                    self.search_now();
+                }
+                self.search_since = None;
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(60));
+            }
+        }
+    }
+
+    /// Where we are, each part a button; a click next to them makes it text.
+    fn path(&mut self, ui: &mut Ui, r: Rect, resp: egui::Response) {
+        if let Some(mut t) = self.typing.take() {
+            let e = ui.put(r, egui::TextEdit::singleline(&mut t).margin(egui::Margin::symmetric(10, 7)));
+            if std::mem::take(&mut self.focus_path) {
+                e.request_focus();
+                if let Some(mut s) = egui::TextEdit::load_state(ui.ctx(), e.id) {
+                    s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(t.chars().count()))));
+                    s.store(ui.ctx(), e.id);
+                }
+            }
+            if e.lost_focus() {
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    self.typed_path(&t);
+                }
+            } else {
+                self.typing = Some(t);
+            }
+            return;
+        }
+        ui.painter().rect_filled(r, 6.0, Color32::from_rgb(0x14, 0x14, 0x17));
+        let mut parts: Vec<(String, PathBuf)> = vec![];
+        if let Some(d) = self.dir() {
+            let mut p = Some(d.as_path());
+            while let Some(x) = p {
+                let root = x.parent().is_none();
+                let name = if x == plat::home() { "Home".into() } else if root { self.drives.first().filter(|_| !cfg!(windows)).map_or_else(|| ops::name_of(x), |d| d.name.clone()) } else { ops::name_of(x) };
+                parts.push((name, x.to_path_buf()));
+                if x == plat::home() {
+                    break;
+                }
+                p = x.parent();
+            }
+        } else {
+            line_text(ui, pos2(r.left() + 12.0, r.center().y), r.width(), "Trash", 14.0, TEXT);
+        }
+        // from the right, so that where we are is always there
+        let font = FontId::proportional(14.0);
+        let (mut width, mut fit) = (24.0, 0);
+        for (n, _) in &parts {
+            width += ui.painter().layout_no_wrap(n.clone(), font.clone(), TEXT).size().x + 26.0;
+            if width > r.width() && fit > 0 {
+                break;
+            }
+            fit += 1;
+        }
+        let mut x = r.left() + 6.0;
+        let mut go = None;
+        if fit < parts.len() {
+            ui.painter().text(pos2(x + 4.0, r.center().y), Align2::LEFT_CENTER, "...", font.clone(), DIM);
+            x += 20.0;
+        }
+        for (i, (n, p)) in parts[..fit].iter().enumerate().rev() {
+            let w = (ui.painter().layout_no_wrap(n.clone(), font.clone(), TEXT).size().x + 12.0).min(r.right() - x);
+            let b = Rect::from_min_size(pos2(x, r.top() + 3.0), vec2(w, r.height() - 6.0));
+            let br = ui.interact(b, ui.scope_id().with(("part", i)), Sense::click());
+            let target = self.drop_target(b, p);
+            if br.hovered() || target {
+                ui.painter().rect_filled(b, 4.0, LINE);
+            }
+            line_text(ui, pos2(x + 6.0, r.center().y), w - 6.0, n, 14.0, if i == 0 { TEXT } else { DIM });
+            if br.clicked() {
+                go = Some(p.clone());
+            }
+            x += w;
+            if i > 0 {
+                icons::glyph(ui.painter(), Glyph::Forward, pos2(x + 7.0, r.center().y), Color32::from_rgb(0x55, 0x55, 0x5C));
+                x += 14.0;
+            }
+        }
+        if let Some(p) = go {
+            self.go(Place::Dir(p));
+        } else if resp.clicked() {
+            self.edit_path();
+        }
+    }
+
+    fn more_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(210.0);
+        self.sort_menu(ui);
+        ui.separator();
+        if ui.checkbox(&mut self.prefs.hidden, "Show hidden files (Ctrl+H)").changed() {
+            self.refilter();
+        }
+        if self.prefs.grid {
+            ui.horizontal(|ui| {
+                ui.label("Size");
+                ui.add(egui::Slider::new(&mut self.prefs.zoom, 48.0..=256.0).show_value(false));
+            });
+        }
+        ui.separator();
+        if ui.button("New tab (Ctrl+T)").clicked() {
+            self.new_tab(self.place());
+        }
+        if ui.button("New window (Ctrl+N)").clicked() {
+            self.new_window();
+        }
+        ui.separator();
+        ui.label(RichText::new(format!("Floppa Files {}\nMade by KianFloppa", crate::VERSION)).small().color(DIM));
+    }
+
+    fn sort_menu(&mut self, ui: &mut Ui) {
+        let mut new = None;
+        ui.label(RichText::new("Sort by").small().color(DIM));
+        for (s, n) in [(Sort::Name, "Name"), (Sort::Date, "Date"), (Sort::Kind, "Kind"), (Sort::Size, "Size")] {
+            if ui.radio(self.prefs.sort == s, n).clicked() {
+                new = Some(s);
+            }
+        }
+        if let Some(s) = new {
+            self.sort_by(s);
+        }
+    }
+
+    fn sort_by(&mut self, s: Sort) {
+        if self.prefs.sort == s {
+            self.prefs.desc = !self.prefs.desc;
+        } else {
+            self.prefs.sort = s;
+            // newest and biggest first is what one looks for
+            self.prefs.desc = matches!(s, Sort::Date | Sort::Size);
+        }
+        fsx::sort(&mut self.shown, self.prefs.sort, self.prefs.desc);
+        self.cursor = None;
+    }
+
+    // ------------------------------------------------------------ the folder
+
+    fn folder(&mut self, ui: &mut Ui) {
+        if !self.prefs.grid {
+            self.heads(ui);
+        }
+        let area = ui.available_rect_before_wrap();
+        let grid = self.prefs.grid;
+        let zoom = self.prefs.zoom;
+        let width = area.width() - 10.0;
+        let (cols, cell) = if grid {
+            let cols = ((width / (zoom + 34.0)) as usize).max(1);
+            (cols, vec2(width / cols as f32, zoom + if self.search.is_empty() { 50.0 } else { 62.0 }))
+        } else {
+            (1, vec2(width, ROW))
+        };
+        self.columns = cols;
+        self.page = ((area.height() / cell.y) as usize).max(1);
+        let rows = self.shown.len().div_ceil(cols);
+        let height = (rows as f32 * cell.y + 24.0).max(area.height());
+        // Ctrl and the wheel: bigger and smaller
+        let inside = ui.rect_contains_pointer(area);
+        let wheel = ui.input(|i| if i.modifiers.command && inside { i.zoom_delta() } else { 1.0 });
+        if grid && wheel != 1.0 {
+            self.prefs.zoom = (zoom * wheel).clamp(48.0, 256.0);
+        }
+        let cur = self.cur;
+        let mut scroll = egui::ScrollArea::vertical().id_salt(("folder", cur)).auto_shrink(false).animated(false).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() });
+        if self.see_picked && !self.shown.is_empty() {
+            self.see_picked = false;
+            let mut at = self.tabs[cur].scroll;
+            if let Some(c) = self.cursor {
+                let top = (c / cols) as f32 * cell.y;
+                at = at.min(top).max(top + cell.y - area.height() + 8.0);
+            }
+            scroll = scroll.vertical_scroll_offset(at.max(0.0));
+        }
+        let out = scroll.show_viewport(ui, |ui, view| {
+            ui.set_height(height);
+            ui.set_width(width);
+            let origin = ui.min_rect().min;
+            let clip = ui.clip_rect();
+            let resp = ui.interact(clip, ui.scope_id().with("files"), Sense::click_and_drag());
+            let rect_of = |i: usize| Rect::from_min_size(origin + vec2((i % cols) as f32 * cell.x, (i / cols) as f32 * cell.y), cell);
+            let len = self.shown.len();
+            let at = |p: Pos2| {
+                let v = p - origin;
+                if v.x < 0.0 || v.y < 0.0 || v.x >= cell.x * cols as f32 {
+                    return None;
+                }
+                let i = (v.y / cell.y) as usize * cols + (v.x / cell.x) as usize;
+                // between two pictures is empty space, there a box can start
+                let hit = if grid { rect_of(i).shrink2(vec2(((cell.x - zoom) / 2.0 - 8.0).max(3.0), 3.0)) } else { rect_of(i) };
+                (i < len && hit.contains(p)).then_some(i)
+            };
+            self.mouse(ui, &resp, &at, &rect_of, origin);
+
+            // painting: only what is on screen (the click may just have opened another folder)
+            let len = self.shown.len();
+            let first = (view.top() / cell.y).floor().max(0.0) as usize * cols;
+            let last = (((view.bottom() / cell.y).ceil().max(0.0) as usize + 1) * cols).min(len);
+            let hover = if self.dialog.is_none() && self.box_from.is_none() && self.held.is_none() && resp.hovered() { ui.input(|i| i.pointer.hover_pos()).and_then(at).filter(|i| *i < len) } else { None };
+            // thumbnails are asked for from the bottom, because the last asked is made first
+            for i in (first..last).rev() {
+                let r = rect_of(i);
+                self.one(ui, i, r, hover == Some(i), grid, zoom);
+            }
+            if let Some(from) = self.box_from {
+                if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
+                    let b = Rect::from_two_pos(origin + from.to_vec2(), p).intersect(clip);
+                    ui.painter().rect(b, 2.0, Color32::from_rgba_unmultiplied(0xE0, 0x6C, 0x4C, 30), Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+                }
+            }
+            if self.dialog.is_none() {
+                resp.context_menu(|ui| self.menu(ui));
+            }
+        });
+        self.tabs[cur].scroll = out.state.clamped_offset().y;
+        // dropped anywhere that is not a folder: into this folder
+        if let Some(d) = self.dir() {
+            if self.target.is_none() && self.drop_target(area, &d) {
+                ui.painter().rect_stroke(area.shrink(2.0), 6.0, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+            }
+        }
+        if self.shown.is_empty() {
+            let text = match (&self.error, self.loading || self.searching) {
+                (Some(e), _) => format!("This folder can't be opened: {e}"),
+                (_, true) => String::new(),
+                _ if !self.search.is_empty() => "Nothing found".into(),
+                _ if self.tab().place == Place::Trash => "The trash is empty".into(),
+                _ if self.all.iter().any(|e| e.hidden) => "Only hidden files here".into(),
+                _ => "This folder is empty".into(),
+            };
+            ui.painter().text(area.center(), Align2::CENTER_CENTER, text, FontId::proportional(15.0), DIM);
+        }
+    }
+
+    fn mouse(&mut self, ui: &mut Ui, resp: &egui::Response, at: &dyn Fn(Pos2) -> Option<usize>, rect_of: &dyn Fn(usize) -> Rect, origin: Pos2) {
+        let (m, pressed, pos) = ui.input(|i| (i.modifiers, i.pointer.primary_pressed(), i.pointer.latest_pos()));
+        let cur = self.cur;
+        if self.dialog.is_some() {
+            return;
+        }
+        let on = pos.filter(|_| resp.contains_pointer()).and_then(at);
+        if pressed && resp.contains_pointer() {
+            // where it was pressed, not where a fast hand is by now
+            let on = ui.input(|i| i.pointer.press_origin()).map_or(on, at);
+            if let Some(r) = self.rename.take() {
+                self.finish_rename(r);
+            }
+            ui.memory_mut(|m| m.stop_text_input());
+            self.pressed_on = on;
+            // pressing one of several selected keeps them, so they can be dragged together
+            if let Some(i) = on {
+                if !m.command && !m.shift && !self.tabs[cur].picked.contains(&self.shown[i].path) {
+                    self.pick_only(i);
+                }
+            }
+        }
+        if resp.clicked() {
+            match on {
+                Some(i) if m.shift => self.pick_range(i, m.command),
+                Some(i) if m.command => {
+                    let p = self.shown[i].path.clone();
+                    let picked = &mut self.tabs[cur].picked;
+                    if !picked.remove(&p) {
+                        picked.insert(p);
+                    }
+                    (self.cursor, self.anchor) = (Some(i), Some(i));
+                }
+                Some(i) => self.pick_only(i),
+                None if !m.command && !m.shift => self.tabs[cur].picked.clear(),
+                None => {}
+            }
+        }
+        if resp.double_clicked() && on.is_some() && !m.command && !m.shift {
+            self.open_picked();
+        }
+        if resp.middle_clicked() {
+            if let Some(e) = on.map(|i| self.shown[i].clone()).filter(|e| e.dir) {
+                self.tabs.push(Tab::new(Place::Dir(e.path)));
+            }
+        }
+        if resp.secondary_clicked() {
+            match on {
+                Some(i) if !self.tabs[cur].picked.contains(&self.shown[i].path) => self.pick_only(i),
+                None => self.tabs[cur].picked.clear(),
+                _ => {}
+            }
+            self.programs = None;
+            if let [p] = &self.picked()[..] {
+                let (tell, p) = (self.teller(), p.clone());
+                std::thread::spawn(move || {
+                    let l = plat::programs(&p);
+                    tell(Msg::Programs(p, l));
+                });
+            }
+        }
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            if self.pressed_on.is_some() {
+                let l = self.picked();
+                if !l.is_empty() && self.tab().place != Place::Trash {
+                    self.drag_out(l);
+                }
+            } else if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
+                self.box_from = Some(p - origin.to_vec2());
+                self.box_before = if m.command || m.shift { self.tabs[cur].picked.clone() } else { HashSet::new() };
+            }
+        }
+        if let (Some(from), Some(p)) = (self.box_from, pos) {
+            if ui.input(|i| i.pointer.primary_down()) {
+                let b = Rect::from_two_pos(origin + from.to_vec2(), p);
+                let inner = if self.prefs.grid { vec2(12.0, 6.0) } else { Vec2::ZERO };
+                let mut picked = self.box_before.clone();
+                picked.extend((0..self.shown.len()).filter(|i| rect_of(*i).shrink2(inner).intersects(b)).map(|i| self.shown[i].path.clone()));
+                self.tabs[cur].picked = picked;
+                // at the edge the folder scrolls along
+                let clip = ui.clip_rect();
+                let by = if p.y > clip.bottom() - 20.0 { clip.bottom() - 20.0 - p.y } else if p.y < clip.top() + 20.0 { clip.top() + 20.0 - p.y } else { 0.0 };
+                if by != 0.0 {
+                    ui.scroll_with_delta(vec2(0.0, by.clamp(-30.0, 30.0)));
+                    ui.ctx().request_repaint();
+                }
+            } else {
+                self.box_from = None;
+            }
+        }
+    }
+
+    fn one(&mut self, ui: &mut Ui, i: usize, r: Rect, hover: bool, grid: bool, zoom: f32) {
+        // renaming can empty the list in the middle of painting it
+        let Some(e) = self.shown.get(i).cloned() else { return };
+        let picked = self.tab().picked.contains(&e.path);
+        let target = e.dir && self.tab().place != Place::Trash && self.drop_target(r, &e.path);
+        let faint = e.hidden || self.cut.contains(&e.path);
+        let col = if faint { DIM } else { TEXT };
+        let back = if picked { PICKED } else if hover { HOVER } else { Color32::TRANSPARENT };
+        let editing = self.rename.as_ref().is_some_and(|x| x.path == e.path);
+        if grid {
+            let b = r.shrink(3.0);
+            ui.painter().rect_filled(b, 6.0, back);
+            if picked || target {
+                ui.painter().rect_stroke(b, 6.0, Stroke::new(if target { 2.0 } else { 1.0 }, if target { ACCENT } else { ACCENT.gamma_multiply(0.55) }), StrokeKind::Inside);
+            }
+            let pic = Rect::from_min_size(pos2(r.center().x - zoom / 2.0, r.top() + 8.0), vec2(zoom, zoom));
+            self.picture(ui, &e, pic, faint);
+            let names = Rect::from_min_max(pos2(b.left() + 4.0, pic.bottom() + 3.0), b.right_bottom() - vec2(4.0, 1.0));
+            if editing {
+                self.edit_name(ui, Rect::from_min_size(names.min, vec2(names.width(), 26.0)));
+                return;
+            }
+            let mut job = egui::text::LayoutJob::simple(e.name.clone(), FontId::proportional(12.5), col, names.width());
+            job.wrap.max_rows = 2;
+            job.wrap.break_anywhere = e.name.split([' ', '-']).any(|w| w.len() > 14);
+            job.halign = egui::Align::Center;
+            let g = ui.painter().layout_job(job);
+            let cut = g.elided;
+            let h = g.size().y;
+            ui.painter().galley(pos2(names.center().x, names.top()), g, col);
+            if !self.search.is_empty() || self.tab().place == Place::Trash {
+                centered(ui, pos2(names.center().x, names.top() + h + 5.0), names.width(), &e.place, 10.5, DIM);
+            }
+            if hover && cut {
+                egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), ui.scope_id().with("name"), egui::PopupAnchor::Pointer).gap(14.0).show(|ui| {
+                    ui.set_max_width(420.0);
+                    ui.label(&e.name)
+                });
+            }
+        } else {
+            ui.painter().rect_filled(r.shrink2(vec2(2.0, 1.0)), 4.0, back);
+            if target {
+                ui.painter().rect_stroke(r.shrink2(vec2(2.0, 1.0)), 4.0, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+            }
+            self.picture(ui, &e, Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(22.0, 22.0)), faint);
+            let c = columns(r);
+            if editing {
+                self.edit_name(ui, Rect::from_min_max(pos2(r.left() + 36.0, r.top() + 1.0), pos2(c[1] - 8.0, r.bottom() - 1.0)));
+            } else {
+                let w = c[1] - r.left() - 48.0;
+                let used = line_text(ui, pos2(r.left() + 38.0, r.center().y), w, &e.name, 13.5, col);
+                if !e.place.is_empty() && used + 40.0 < w {
+                    line_text(ui, pos2(r.left() + 38.0 + used + 12.0, r.center().y + 0.5), w - used - 12.0, &e.place, 11.5, DIM);
+                }
+            }
+            line_text(ui, pos2(c[1], r.center().y), c[2] - c[1] - 8.0, &fsx::date(e.time, fsx::now()), 12.5, DIM);
+            line_text(ui, pos2(c[2], r.center().y), c[3] - c[2] - 8.0, &e.word(), 12.5, DIM);
+            if !e.dir {
+                ui.painter().text(pos2(r.right() - 14.0, r.center().y), Align2::RIGHT_CENTER, fsx::size(e.size), FontId::proportional(12.5), DIM);
+            }
+        }
+    }
+
+    fn picture(&mut self, ui: &Ui, e: &Entry, r: Rect, faint: bool) {
+        let Some(t) = self.thumbs.get(e) else { return icons::entry(ui.painter(), e, r, faint) };
+        let s = t.resolution_vec2();
+        // never bigger than it is, never cut
+        let by = (r.width() / s.x).min(r.height() / s.y).min((r.width() / 256.0).max(if e.kind == Kind::Program { 1.5 } else { 1.0 }));
+        let b = Rect::from_center_size(r.center(), s * by);
+        let tint = if faint { Color32::from_white_alpha(110) } else { Color32::WHITE };
+        egui::Image::new((t.id(), s)).tint(tint).corner_radius(CornerRadius::same(if r.width() > 40.0 { 4 } else { 2 })).paint_at(ui, b);
+        if e.kind == Kind::Video && b.width() > 40.0 {
+            ui.painter().circle_filled(b.center(), 12.0, Color32::from_black_alpha(150));
+            let c = b.center() + vec2(1.0, 0.0);
+            ui.painter().add(egui::Shape::convex_polygon(vec![c + vec2(-4.0, -5.5), c + vec2(6.0, 0.0), c + vec2(-4.0, 5.5)], Color32::WHITE, Stroke::NONE));
+        }
+    }
+
+    fn edit_name(&mut self, ui: &mut Ui, r: Rect) {
+        let Some(mut n) = self.rename.take() else { return };
+        let e = ui.put(r, egui::TextEdit::singleline(&mut n.text).margin(egui::Margin::symmetric(4, 4)));
+        if n.fresh {
+            n.fresh = false;
+            e.request_focus();
+            // the ending stays unless one wants to change it
+            let to = if n.path.is_dir() { n.text.chars().count() } else { ops::split_name(&n.text).0.chars().count() };
+            let mut s = egui::TextEdit::load_state(ui.ctx(), e.id).unwrap_or_default();
+            s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(to))));
+            s.store(ui.ctx(), e.id);
+            self.rename = Some(n);
+        } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+        } else if e.lost_focus() {
+            self.finish_rename(n);
+        } else {
+            self.rename = Some(n);
+        }
+    }
+
+    fn heads(&mut self, ui: &mut Ui) {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 10.0, HEAD), Sense::hover());
+        let c = columns(r);
+        let ends = [c[1], c[2], c[3], r.right()];
+        let trash = self.tab().place == Place::Trash;
+        for (i, (s, n)) in [(Sort::Name, "Name"), (Sort::Date, if trash { "Deleted" } else { "Date" }), (Sort::Kind, "Kind"), (Sort::Size, "Size")].into_iter().enumerate() {
+            let b = Rect::from_min_max(pos2(c[i] - if i == 0 { 0.0 } else { 6.0 }, r.top()), pos2(ends[i] - 6.0, r.bottom()));
+            let resp = ui.interact(b, ui.scope_id().with(("head", i)), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(b, 4.0, HOVER);
+            }
+            let on = self.prefs.sort == s;
+            let x = b.left() + if i == 0 { 38.0 } else { 6.0 };
+            let w = line_text(ui, pos2(x, r.center().y), b.width(), n, 12.5, if on { TEXT } else { DIM });
+            if on {
+                let (cx, cy, d) = (x + w + 10.0, r.center().y, if self.prefs.desc { 1.0 } else { -1.0 });
+                ui.painter().line_segment([pos2(cx - 3.5, cy - 1.8 * d), pos2(cx, cy + 1.8 * d)], Stroke::new(1.5, ACCENT));
+                ui.painter().line_segment([pos2(cx + 3.5, cy - 1.8 * d), pos2(cx, cy + 1.8 * d)], Stroke::new(1.5, ACCENT));
+            }
+            if resp.clicked() {
+                self.sort_by(s);
+            }
+        }
+        ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0, LINE));
+    }
+
+    // ------------------------------------------------------------ the menu
+
+    fn menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(230.0);
+        let list = self.picked_entries();
+        if self.tab().place == Place::Trash {
+            if !list.is_empty() {
+                if item(ui, "Restore", "") {
+                    self.restore();
+                }
+                if item(ui, "Delete for good", "Shift+Del") {
+                    self.ask_delete();
+                }
+                ui.separator();
+            }
+            if item(ui, "Empty the trash", "") {
+                self.dialog = Some(Dialog::EmptyTrash);
+            }
+            return;
+        }
+        if list.is_empty() {
+            if item(ui, "New folder", "Ctrl+Shift+N") {
+                self.new_folder();
+            }
+            if item(ui, "New text file", "") {
+                let d = self.dir().unwrap_or_default();
+                self.dialog = Some(Dialog::New { name: ops::name_of(&ops::free_name(&d, "New text file.txt", false)), folder: false });
+            }
+            ui.separator();
+            if item(ui, "Paste", "Ctrl+V") {
+                self.paste();
+            }
+            if item(ui, "Undo", "Ctrl+Z") {
+                self.undo();
+            }
+            ui.separator();
+            self.sort_menu(ui);
+            ui.separator();
+            if ui.checkbox(&mut self.prefs.hidden, "Show hidden files").changed() {
+                self.refilter();
+            }
+            if item(ui, "Terminal here", "") {
+                if let Some(Err(e)) = self.dir().map(|d| plat::terminal(&d)) {
+                    self.say(e);
+                }
+            }
+            if item(ui, "Properties", "Alt+Enter") {
+                self.info();
+            }
+            return;
+        }
+        let one = (list.len() == 1).then(|| list[0].clone());
+        if item(ui, "Open", "Enter") {
+            self.open_picked();
+        }
+        if let Some(e) = &one {
+            if e.dir && item(ui, "Open in a new tab", "") {
+                self.new_tab(Place::Dir(e.path.clone()));
+                return;
+            }
+            if !e.dir && ops::is_packed(&e.name) && item(ui, "Open with another program", "") {
+                if let Err(m) = plat::open(&e.path) {
+                    self.say(m);
+                }
+            }
+            if !self.search.is_empty() && item(ui, "Show in its folder", "") {
+                let p = e.path.clone();
+                self.go(Place::Dir(p.parent().unwrap_or(Path::new("/")).to_path_buf()));
+                self.pick_next.push(p);
+                return;
+            }
+            if let Some((_, l)) = self.programs.clone().filter(|(p, l)| *p == e.path && !l.is_empty()) {
+                ui.menu_button("Open with", |ui| {
+                    for p in l.iter().take(14) {
+                        if item(ui, &p.name, "") {
+                            if let Err(m) = plat::open_with(&p.id, &[e.path.clone()]) {
+                                self.say(m);
+                            }
+                        }
+                    }
+                });
+            } else if !e.dir && cfg!(windows) && item(ui, "Open with...", "") {
+                plat::ask_program(&e.path);
+            }
+        }
+        ui.separator();
+        if item(ui, "Cut", "Ctrl+X") {
+            self.copy(true);
+        }
+        if item(ui, "Copy", "Ctrl+C") {
+            self.copy(false);
+        }
+        if item(ui, "Copy the path", "") {
+            let t: Vec<String> = list.iter().map(|e| e.path.to_string_lossy().into_owned()).collect();
+            ui.ctx().copy_text(t.join("\n"));
+        }
+        ui.separator();
+        if one.is_some() && item(ui, "Rename", "F2") {
+            self.start_rename();
+        }
+        let packed: Vec<PathBuf> = list.iter().filter(|e| !e.dir && ops::is_packed(&e.name)).map(|e| e.path.clone()).collect();
+        if packed.len() == list.len() && item(ui, "Unpack here", "") {
+            self.unpack(&packed, None);
+        }
+        if item(ui, "Make a zip file", "") {
+            self.pack();
+        }
+        if let Some(e) = one.as_ref().filter(|e| e.dir) {
+            let there = self.prefs.pins.contains(&e.path);
+            if item(ui, if there { "Remove from the left side" } else { "Pin to the left side" }, "") {
+                if there {
+                    self.prefs.pins.retain(|p| *p != e.path);
+                } else {
+                    self.prefs.pins.push(e.path.clone());
+                }
+            }
+        }
+        ui.separator();
+        if item(ui, "Move to trash", "Del") {
+            self.trash();
+        }
+        if item(ui, "Delete for good", "Shift+Del") {
+            self.ask_delete();
+        }
+        ui.separator();
+        if item(ui, "Properties", "Alt+Enter") {
+            self.info();
+        }
+    }
+
+    // ------------------------------------------------------------ the bottom
+
+    fn bottom(&mut self, ui: &mut Ui) {
+        for r in &self.running {
+            // short things don't need a bar that only flashes
+            if r.since.elapsed() < Duration::from_millis(350) {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+                continue;
+            }
+            let (done, total) = (r.job.done.load(Relaxed), r.job.total.load(Relaxed));
+            let part = if total > 0 { (done as f32 / total as f32).min(1.0) } else { 0.0 };
+            let bytes = r.job.title.lock().unwrap().starts_with(['C', 'M']) && !r.job.title.lock().unwrap().starts_with("Making");
+            ui.horizontal(|ui| {
+                ui.label(r.job.title.lock().unwrap().as_str());
+                let mut t = r.job.now.lock().unwrap().clone();
+                let secs = r.since.elapsed().as_secs_f64();
+                if bytes && total > 0 {
+                    let speed = done as f64 / secs.max(0.1);
+                    t = format!("{} of {}, {}/s", fsx::size(done), fsx::size(total), fsx::size(speed as u64));
+                    if secs > 2.0 && speed > 0.0 && done < total {
+                        t += &format!(", {} left", time((total - done) as f64 / speed));
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Stop").clicked() {
+                        r.job.stop.store(true, Relaxed);
+                    }
+                    ui.label(RichText::new(t).color(DIM));
+                });
+            });
+            let (b, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+            ui.painter().rect_filled(b, 2.0, LINE);
+            let fill = if total > 0 {
+                Rect::from_min_size(b.min, vec2(b.width() * part, 4.0))
+            } else {
+                let x = (ui.input(|i| i.time) * 0.6).fract() as f32;
+                Rect::from_min_size(pos2(b.left() + b.width() * 0.8 * x, b.top()), vec2(b.width() * 0.2, 4.0))
+            };
+            ui.painter().rect_filled(fill, 2.0, ACCENT);
+            ui.add_space(6.0);
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+        ui.horizontal(|ui| {
+            let picked = self.picked_entries();
+            let mut t = if self.searching { format!("{} found, still searching", self.shown.len()) } else { count(self.shown.len(), if self.search.is_empty() { "" } else { "found" }) };
+            if !picked.is_empty() {
+                t = format!("{} of {} selected", picked.len(), self.shown.len());
+                let bytes: u64 = picked.iter().map(|e| e.size).sum();
+                if picked.iter().any(|e| !e.dir) {
+                    t += &format!(", {}", fsx::size(bytes));
+                }
+            }
+            ui.label(RichText::new(t).color(DIM));
+            if self.message.as_ref().is_some_and(|m| m.1.elapsed().as_secs() >= 8) {
+                self.message = None;
+            }
+            if let Some((m, since)) = &self.message {
+                ui.add_space(12.0);
+                ui.add(egui::Label::new(m.as_str()).truncate());
+                ui.ctx().request_repaint_after(Duration::from_secs(8).saturating_sub(since.elapsed()));
+            } else if let Some((free, _)) = self.free() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(format!("{} free", fsx::size(free))).color(DIM)));
+            }
+        });
+    }
+
+    fn free(&self) -> Option<(u64, u64)> {
+        let d = self.tab().place.dir()?;
+        let best = self.drives.iter().filter(|x| x.at.as_deref().is_some_and(|a| d.starts_with(a))).max_by_key(|x| x.at.as_ref().map_or(0, |a| a.as_os_str().len()))?;
+        Some((best.free, best.total))
+    }
+
+    // ------------------------------------------------------------ questions
+
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.dialog.take() else { return };
+        let (enter, esc) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+        let title = match &d {
+            Dialog::Ask { from, .. } if from.dir => "This folder is already there",
+            Dialog::Ask { .. } => "This file is already there",
+            Dialog::Delete(..) => "Delete for good?",
+            Dialog::EmptyTrash => "Empty the trash?",
+            Dialog::Password { .. } => "This file has a password",
+            Dialog::Run(_) => "Start this program?",
+            Dialog::New { folder: true, .. } => "New folder",
+            Dialog::New { .. } => "New text file",
+            Dialog::Info(_) => "Properties",
+        };
+        // the rest of the window rests meanwhile
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::unique("shade")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+            ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(140));
+            ui.allocate_rect(screen, Sense::click_and_drag());
+        });
+        let mut keep = true;
+        egui::Window::new(title).collapsible(false).resizable(false).order(egui::Order::Foreground).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.add_space(4.0);
+            keep = self.dialog_body(ui, &mut d, enter, esc);
+        });
+        if keep && self.dialog.is_none() {
+            self.dialog = Some(d);
+        }
+    }
+
+    /// False when it is answered.
+    fn dialog_body(&mut self, ui: &mut Ui, d: &mut Dialog, enter: bool, esc: bool) -> bool {
+        match d {
+            Dialog::Ask { from, to, reply, all } => {
+                ui.label(RichText::new(&to.name).strong());
+                ui.add_space(6.0);
+                for (n, e, other) in [("There now", &*to, &*from), ("The new one", &*from, &*to)] {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                        self.picture(ui, e, r, false);
+                        let mut t = format!("{n}\n{}", fsx::date(e.time, fsx::now()));
+                        if !e.dir {
+                            t += &format!(", {}", fsx::size(e.size));
+                        }
+                        if e.time > other.time + 1 {
+                            t += " (newer)";
+                        }
+                        ui.label(t);
+                    });
+                }
+                ui.add_space(6.0);
+                ui.checkbox(all, "Do the same for all others");
+                ui.add_space(6.0);
+                let mut a = None;
+                ui.horizontal(|ui| {
+                    if ui.button(if from.dir && to.dir { "Put together" } else { "Replace" }).clicked() {
+                        a = Some(Answer::Replace);
+                    }
+                    if ui.button("Keep both").clicked() {
+                        a = Some(Answer::KeepBoth);
+                    }
+                    if ui.button("Skip").clicked() {
+                        a = Some(Answer::Skip);
+                    }
+                    if ui.button("Stop").clicked() || esc {
+                        a = Some(Answer::Stop);
+                    }
+                });
+                if let Some(a) = a {
+                    let _ = reply.send(a);
+                    if *all {
+                        let _ = reply.send(a);
+                    }
+                }
+                a.is_none()
+            }
+            Dialog::Delete(list, why) => {
+                if !why.is_empty() {
+                    ui.label(why.as_str());
+                }
+                let what = if list.len() == 1 { self.trashed.get(&list[0]).map_or_else(|| ops::name_of(&list[0]), |t| ops::name_of(&t.from)) } else { format!("{} items", list.len()) };
+                ui.label(RichText::new(what).strong());
+                ui.label("This can't be undone.");
+                match yes_no(ui, "Delete", esc) {
+                    Some(true) => {
+                        self.delete(std::mem::take(list));
+                        false
+                    }
+                    a => a.is_none(),
+                }
+            }
+            Dialog::EmptyTrash => {
+                ui.label("Everything in it is deleted for good. This can't be undone.");
+                match yes_no(ui, "Empty it", esc) {
+                    Some(true) => {
+                        self.job("Emptying the trash".into(), |job, _| Some((What::Delete, plat::trash_delete(&plat::trash_list(), job))));
+                        false
+                    }
+                    a => a.is_none(),
+                }
+            }
+            Dialog::Password { file, text, wrong } => {
+                ui.label(if *wrong { "That was not the right one. Try again:" } else { "Type it to unpack the file:" });
+                let e = ui.add(egui::TextEdit::singleline(text).password(true).desired_width(f32::INFINITY));
+                e.request_focus();
+                match yes_no(ui, "Unpack", esc) {
+                    Some(false) => false,
+                    a if (a.is_some() || enter) && !text.is_empty() => {
+                        self.unpack(&[file.clone()], Some(std::mem::take(text)));
+                        false
+                    }
+                    _ => true,
+                }
+            }
+            Dialog::Run(p) => {
+                ui.label(RichText::new(ops::name_of(p)).strong());
+                ui.label("A program can do anything you can do. Only start it if you know where it comes from.");
+                ui.add_space(8.0);
+                let mut keep = !esc;
+                ui.horizontal(|ui| {
+                    let mut r = Ok(());
+                    if ui.button("Start").clicked() {
+                        r = plat::run(p);
+                        keep = false;
+                    }
+                    if fsx::kind(&ops::name_of(p)) == Kind::Text && ui.button("Open as text").clicked() {
+                        r = plat::open(p);
+                        keep = false;
+                    }
+                    keep &= !ui.button("Cancel").clicked();
+                    if let Err(e) = r {
+                        self.say(e);
+                    }
+                });
+                keep
+            }
+            Dialog::New { name, folder } => {
+                let e = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
+                if !e.has_focus() && !e.lost_focus() {
+                    e.request_focus();
+                    let mut s = egui::TextEdit::load_state(ui.ctx(), e.id).unwrap_or_default();
+                    let to = if *folder { name.chars().count() } else { ops::split_name(name).0.chars().count() };
+                    s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(to))));
+                    s.store(ui.ctx(), e.id);
+                }
+                match yes_no(ui, "Create", esc) {
+                    Some(false) => false,
+                    a if a.is_some() || enter => {
+                        let (n, f) = (name.clone(), *folder);
+                        self.make(&n, f);
+                        false
+                    }
+                    _ => true,
+                }
+            }
+            Dialog::Info(i) => {
+                let done = i.sum.2.load(Relaxed);
+                let size = if done { fsx::size(i.sum.0.load(Relaxed)) } else { "Counting...".into() };
+                let files = i.sum.1.load(Relaxed);
+                egui::Grid::new("info").num_columns(2).spacing([18.0, 8.0]).show(ui, |ui| {
+                    let mut line = |a: &str, b: String| {
+                        ui.label(RichText::new(a).color(DIM));
+                        ui.add(egui::Label::new(b).wrap());
+                        ui.end_row();
+                    };
+                    if i.many > 1 {
+                        line("Selected", format!("{} items", i.many));
+                    } else {
+                        line("Name", i.e.name.clone());
+                        line("Kind", if i.e.link { format!("Link to {}", std::fs::read_link(&i.e.path).unwrap_or_default().display()) } else { i.e.word() });
+                        line("Changed", fsx::date(i.e.time, fsx::now()));
+                    }
+                    line("Size", if done && (i.e.dir || i.many > 1) { format!("{size} in {}", if files == 1 { "1 file".into() } else { format!("{files} files") }) } else { size });
+                    if let Some(p) = i.e.path.parent() {
+                        line("In", p.display().to_string());
+                    }
+                });
+                ui.add_space(8.0);
+                !(ui.button("Close").clicked() || esc || enter)
+            }
+        }
+    }
+
+    /// A drop that arrived, or the mouse let go inside the window.
+    fn drops(&mut self, ctx: &egui::Context) {
+        let target = self.target.clone();
+        #[cfg(target_os = "linux")]
+        if let Some(w) = &self.wl {
+            if self.over.is_some() {
+                let moving = target.as_ref().map(|t| {
+                    let m = ctx.input(|i| i.modifiers);
+                    let same = self.held.as_ref().and_then(|h| h.files.first()).is_some_and(|f| plat::same_drive(f, t));
+                    if m.ctrl || m.shift { m.shift } else { same }
+                });
+                w.answer(moving);
+            }
+            if w.waiting() {
+                ctx.request_repaint_after(Duration::from_millis(10));
+            }
+            for e in w.arrived() {
+                if let (plat::wl::Event::Dropped(files, _, _, moving), Some(to)) = (e, self.last_target.take()) {
+                    self.drop_on(files, to, Some(moving));
+                }
+            }
+            if self.over.is_some() {
+                self.last_target = target;
+            }
+            return;
+        }
+        // X11 and Windows
+        let (hovered, dropped, released) = ctx.input(|i| (!i.raw.hovered_files.is_empty(), i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>(), i.pointer.any_released()));
+        if hovered {
+            self.over = plat::pointer(ctx).or(ctx.pointer_latest_pos());
+            self.last_target = target.clone().or(self.last_target.take());
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else {
+            self.over = None;
+        }
+        if !dropped.is_empty() {
+            if let Some(to) = self.last_target.take().or_else(|| self.dir()) {
+                self.drop_on(dropped, to, None);
+            }
+        } else if self.held.as_ref().is_some_and(|h| !h.outside) && released {
+            let h = self.held.take().unwrap();
+            if let Some(to) = target {
+                self.drop_on(h.files, to, None);
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // while the desktop carries the files, the window never hears that the button was let go
+        let held = self.held.as_ref().is_some_and(|h| h.outside) || std::mem::take(&mut self.released);
+        if held && !self.let_go {
+            self.let_go = true;
+            raw.events.push(egui::Event::PointerButton { pos: pos2(-1.0, -1.0), button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        } else if !held {
+            self.let_go = false;
+        }
+    }
+
+    fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = root.ctx().clone();
+        self.hear();
+        self.thumbs.tick(&ctx);
+        self.keys(&ctx);
+        self.target = None;
+        egui::Panel::left("rail").resizable(false).exact_size(204.0).frame(egui::Frame::new().fill(RAIL)).show(root, |ui| self.rail(ui));
+        egui::Panel::bottom("low").frame(egui::Frame::new().fill(RAIL).inner_margin(egui::Margin::symmetric(12, 7))).show(root, |ui| self.bottom(ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin { left: 12, right: 6, top: 8, bottom: 0 })).show(root, |ui| {
+            if self.tabs.len() > 1 {
+                self.tab_row(ui);
+            }
+            self.bar(ui);
+            ui.add_space(6.0);
+            self.folder(ui);
+        });
+        self.dialogs(&ctx);
+        if let Some(h) = &self.held {
+            let at = if h.outside { self.over } else { ctx.pointer_latest_pos() };
+            if let Some(at) = at {
+                let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("held")));
+                let t = if h.files.len() == 1 { ops::name_of(&h.files[0]) } else { format!("{} items", h.files.len()) };
+                let t: String = if t.chars().count() > 32 { t.chars().take(30).chain("...".chars()).collect() } else { t };
+                let g = p.layout_no_wrap(t, FontId::proportional(12.5), TEXT);
+                let r = Rect::from_min_size(at + vec2(16.0, 14.0), g.size() + vec2(16.0, 10.0));
+                p.rect(r, 6.0, RAIL, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+                p.galley(r.min + vec2(8.0, 5.0), g, TEXT);
+            }
+            if !h.outside {
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+            }
+        }
+        self.drops(&ctx);
+        let title = format!("{} - Floppa Files", self.tab().place.title());
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+        let (size, whole) = ctx.input(|i| (i.content_rect().size(), i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true)));
+        if !whole {
+            (self.prefs.width, self.prefs.height) = (size.x.round(), size.y.round());
+        }
+        // written when the mouse is let go, not on every step of a slider or an edge
+        if self.prefs != self.saved && !ctx.input(|i| i.pointer.any_down()) {
+            self.prefs.save();
+            self.saved = self.prefs.clone();
+        }
+    }
+}
+
+/// Not a folder: the trash as something to drop on.
+fn trash_mark() -> PathBuf {
+    "::trash::".into()
+}
+
+fn clip_files(cut: &HashSet<PathBuf>) -> Option<(Vec<PathBuf>, bool)> {
+    let l = arboard::Clipboard::new().and_then(|mut c| c.get().file_list()).ok().filter(|l| !l.is_empty())?;
+    let was_cut = !cut.is_empty() && l.len() == cut.len() && l.iter().all(|p| cut.contains(p));
+    Some((l, was_cut))
+}
+
+fn count(n: usize, more: &str) -> String {
+    format!("{n} item{}{}{more}", if n == 1 { "" } else { "s" }, if more.is_empty() { "" } else { " " })
+}
+
+fn time(s: f64) -> String {
+    match s as u64 {
+        s @ 0..=59 => format!("{} seconds", s.max(1)),
+        s @ 60..=3599 => format!("{} minutes", s.div_ceil(60)),
+        s => format!("{:.1} hours", s as f64 / 3600.0),
+    }
+}
+
+/// Left edges of the four columns of the list.
+fn columns(r: Rect) -> [f32; 4] {
+    let w = r.width();
+    let (size, kind, date) = (92.0, (w * 0.16).clamp(80.0, 170.0), 140.0);
+    [r.left(), r.right() - size - kind - date, r.right() - size - kind, r.right() - size]
+}
+
+/// One line, cut with "…" when it is too long. Gives the width it took.
+fn line_text(ui: &Ui, at: Pos2, width: f32, text: &str, size: f32, col: Color32) -> f32 {
+    let mut j = egui::text::LayoutJob::simple_singleline(text.into(), FontId::proportional(size), col);
+    j.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
+    let g = ui.painter().layout_job(j);
+    let s = g.size();
+    ui.painter().galley(pos2(at.x, at.y - s.y / 2.0), g, col);
+    s.x
+}
+
+fn centered(ui: &Ui, at: Pos2, width: f32, text: &str, size: f32, col: Color32) {
+    let mut j = egui::text::LayoutJob::simple_singleline(text.into(), FontId::proportional(size), col);
+    j.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let g = ui.painter().layout_job(j);
+    let s = g.size();
+    ui.painter().galley(at - s / 2.0, g, col);
+}
+
+fn rail_row(ui: &mut Ui, h: f32) -> (Rect, egui::Response) {
+    ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click())
+}
+
+fn rail_paint(ui: &Ui, r: Rect, on: bool, hover: bool) {
+    if on || hover {
+        ui.painter().rect_filled(r.shrink2(vec2(6.0, 1.0)), 5.0, HOVER);
+    }
+    if on {
+        ui.painter().rect_filled(Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - 8.0), vec2(3.0, 16.0)), 2.0, ACCENT);
+    }
+}
+
+fn rail_title(ui: &mut Ui, t: &str) {
+    ui.add_space(10.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+    ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::LEFT_CENTER, t, FontId::proportional(11.5), DIM);
+}
+
+fn tool(ui: &mut Ui, g: Glyph, can: bool, on: bool, tip: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), if can { Sense::click() } else { Sense::hover() });
+    if on || (can && resp.hovered()) {
+        ui.painter().rect_filled(r, 6.0, HOVER);
+    }
+    icons::glyph(ui.painter(), g, r.center(), if !can { Color32::from_rgb(0x44, 0x44, 0x4A) } else if on { ACCENT } else { TEXT });
+    resp.on_hover_text(tip)
+}
+
+fn item(ui: &mut Ui, text: &str, key: &str) -> bool {
+    let b = ui.add(egui::Button::new(text).shortcut_text(RichText::new(key).color(DIM)));
+    if b.clicked() {
+        ui.close();
+    }
+    b.clicked()
+}
+
+fn yes_no(ui: &mut Ui, yes: &str, esc: bool) -> Option<bool> {
+    ui.add_space(8.0);
+    let mut a = esc.then_some(false);
+    ui.horizontal(|ui| {
+        if ui.add(egui::Button::new(RichText::new(yes).color(Color32::WHITE)).fill(Color32::from_rgb(0xA8, 0x47, 0x2E))).clicked() {
+            a = Some(true);
+        }
+        if ui.button("Cancel").clicked() {
+            a = Some(false);
+        }
+    });
+    a
+}
