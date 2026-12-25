@@ -37,6 +37,17 @@ fn known(id: &GUID) -> Option<PathBuf> {
     }
 }
 
+/// Windows keeps pictures of programs and goes on showing the old logo after an update. This makes it look again.
+pub fn refresh_icons() {
+    let Ok(own) = std::env::current_exe() else { return };
+    let path: Vec<u16> = own.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the path ends with a zero and lives through both calls
+    unsafe {
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr().cast()), None);
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+}
+
 pub fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").map_or_else(computer, PathBuf::from)
 }

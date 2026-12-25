@@ -28,22 +28,27 @@ fn field(text: &str, key: &str) -> Option<String> {
     Some(r[..r.find('"')?].to_string())
 }
 
-fn newer(there: &str, here: &str) -> bool {
+pub fn newer(there: &str, here: &str) -> bool {
     let n = |v: &str| v.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
     n(there) > n(here)
 }
 
-/// (version, checksum) when there is a newer one
-pub fn look() -> Option<(String, String)> {
-    let o = get("version.json").output().ok().filter(|o| o.status.success())?;
-    found(&String::from_utf8_lossy(&o.stdout))
+/// The newest version on the website and its checksum. None: no answer.
+pub fn newest() -> Option<(String, String)> {
+    let o = get("version.json").arg("--connect-timeout").arg("10").output().ok().filter(|o| o.status.success())?;
+    read(&String::from_utf8_lossy(&o.stdout))
 }
 
-fn found(t: &str) -> Option<(String, String)> {
-    let v = field(t, "version")?;
+/// (version, checksum) when there is a newer one
+pub fn look() -> Option<(String, String)> {
+    newest().filter(|(v, _)| newer(v, crate::VERSION))
+}
+
+fn read(t: &str) -> Option<(String, String)> {
+    let v = field(t, "version").filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))?;
     let mine = t.split_once(if cfg!(windows) { "\"windows\"" } else { "\"linux\"" })?.1;
     let sum = field(mine, "sha256").filter(|s| s.len() == 64)?;
-    newer(&v, crate::VERSION).then_some((v, sum))
+    Some((v, sum))
 }
 
 fn left_over(own: &Path) -> PathBuf {
@@ -95,8 +100,8 @@ mod tests {
         assert!(newer("0.10.0", "0.9.9") && !newer("0.1.1", "0.1.1") && !newer("0.1", "0.1.1"));
         let s = "a".repeat(64);
         let t = |v: &str| format!("{{\n \"version\": \"{v}\", \"notes\": \"x \\\"sha256\\\"\",\n \"windows\": {{\"file\": \"w\", \"sha256\": \"{s}\"}}, \"linux\": {{\"file\": \"l\", \"sha256\": \"{s}\"}}}}");
-        assert_eq!(found(&t("99.0.0")), Some(("99.0.0".into(), s.clone())));
-        assert_eq!((found(&t(crate::VERSION)), found("<html>")), (None, None));
+        assert_eq!(read(&t("99.0.0")), Some(("99.0.0".into(), s.clone())));
+        assert_eq!((read(&t("1.<b>")), read("<html>")), (None, None));
         let d = crate::ops::tests::Dir::new("update");
         let (own, new) = (d.put("app", "old"), d.put("app.new", "new"));
         assert!(swap(&own, &new, &s).is_err());

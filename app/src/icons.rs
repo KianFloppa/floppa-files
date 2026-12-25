@@ -4,6 +4,7 @@ use crate::fsx::{ext, Entry, Kind};
 use eframe::egui::{epaint::PathShape, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
 
 pub const ACCENT: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x4C);
+pub const GREEN: Color32 = Color32::from_rgb(0x6E, 0xC8, 0x78);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Glyph {

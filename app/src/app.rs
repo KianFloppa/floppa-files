@@ -1,7 +1,7 @@
 //! The window: places on the left, one folder on the right, in true black like all Floppa apps.
 
 use crate::fsx::{self, Entry, Kind, Sort};
-use crate::icons::{self, Glyph, ACCENT};
+use crate::icons::{self, Glyph, ACCENT, GREEN};
 use crate::ops::{self, Answer, Job, Outcome, Undo};
 use crate::plat::{self, Drive, Program, Trashed};
 use crate::prefs::Prefs;
@@ -121,6 +121,8 @@ enum Msg {
     Zip(ZipFor, Vec<PathBuf>),
     Update(String, String),
     Updated(Result<(), String>),
+    /// Asked with the button: the newest version, or no answer
+    Newest(Option<(String, String)>),
     Programs(PathBuf, Vec<Program>),
     #[cfg(target_os = "linux")]
     Drag(plat::wl::Event),
@@ -245,6 +247,8 @@ pub struct App {
     message: Option<(String, Instant)>,
     /// a newer version: number and checksum
     update: Option<(String, String)>,
+    /// what the last check for updates said
+    checked: Option<(String, Color32)>,
     thumbs: Thumbs,
     programs: Option<(PathBuf, Vec<Program>)>,
     held: Option<Held>,
@@ -389,10 +393,17 @@ impl App {
             title: String::new(),
             v_known: false,
             big_font: false,
+            checked: None,
             #[cfg(target_os = "linux")]
             wl,
         };
         a.load();
+        if a.prefs.version != crate::VERSION {
+            // the logo may be a new one
+            a.prefs.version = crate::VERSION.into();
+            #[cfg(windows)]
+            plat::refresh_icons();
+        }
         let day = fsx::now() / 86400;
         if a.prefs.updates && a.prefs.looked != day && crate::update::own_file().is_some() {
             a.prefs.looked = day;
@@ -1174,6 +1185,23 @@ impl App {
                 }
             }
             Msg::Update(v, sum) => self.update = Some((v, sum)),
+            Msg::Newest(None) => {
+                self.checked = Some(("Could not check. Is the internet on?".into(), ACCENT));
+                self.say("Could not check for updates. Is the internet on?");
+            }
+            Msg::Newest(Some((v, sum))) => {
+                if !crate::update::newer(&v, crate::VERSION) {
+                    self.checked = Some(("This is the newest version".into(), GREEN));
+                    self.say(format!("Floppa Files {} is the newest version.", crate::VERSION));
+                } else if crate::update::own_file().is_some() {
+                    self.checked = Some((format!("{v} is there"), ACCENT));
+                    self.say(format!("Floppa Files {v} is there. Click \"Update to {v}\" on the left."));
+                    self.update = Some((v, sum));
+                } else {
+                    self.checked = Some((format!("{v} comes with the next system update"), ACCENT));
+                    self.say(format!("Floppa Files {v} is there. It comes with the next update of your system."));
+                }
+            }
             Msg::Updated(r) => match r {
                 Ok(()) => self.say("Updated. The new version runs from the next start on."),
                 Err(e) => self.say(e),
@@ -1822,7 +1850,16 @@ impl App {
         if crate::update::own_file().is_some() {
             ui.checkbox(&mut self.prefs.updates, "Look for updates once a day");
         }
-        ui.label(RichText::new(format!("Floppa Files {}\nMade by KianFloppa", crate::VERSION)).small().color(DIM));
+        if ui.button("Check for updates").clicked() {
+            self.say("Looking for updates...");
+            let tell = self.teller();
+            std::thread::spawn(move || tell(Msg::Newest(crate::update::newest())));
+        }
+        ui.label(RichText::new(format!("Floppa Files {}", crate::VERSION)).small().color(DIM));
+        if let Some((t, c)) = &self.checked {
+            ui.label(RichText::new(t).small().color(*c));
+        }
+        ui.label(RichText::new("Made by KianFloppa").small().color(DIM));
     }
 
     fn sort_menu(&mut self, ui: &mut Ui) {
