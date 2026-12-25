@@ -1,13 +1,13 @@
 {
-  "version": "0.1.0",
-  "notes": "First version: tabs, previews, search as you type, zip built in, safe copying with Stop, undo, drag and drop, on Windows and Linux.",
+  "version": "0.1.1",
+  "notes": "Rename many files at once with F2. Copying thousands of small files takes half the time.",
   "date": "2026-12-25",
   "windows": {
     "file": "FloppaFiles.exe",
-    "sha256": "4bd8ca479c48dc4d2cb8536c0158fbc0f4716283acb52e021e653563c0ae7aa2"
+    "sha256": "9e92cbc2883aa4e2036370ee12d51aa045b4b0d0b73d2c4c4c990e7a0a033703"
   },
   "linux": {
     "file": "floppa-files-linux-x86_64",
-    "sha256": "917719711ef8fbc6d8e48237ea8c97ff2067b085a9786e49ebd078af300dfcb0"
+    "sha256": "1413282af41746096a3249a21be9d15bc5686d10193ebc6484806ee95bc8b789"
   }
 }

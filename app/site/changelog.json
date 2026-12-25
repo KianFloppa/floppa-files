@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.1",
+  "date": "2026-12-25",
+  "notes": "Rename many files at once with F2. Copying thousands of small files takes half the time."
+ },
+ {
   "version": "0.1.0",
   "date": "2026-12-25",
   "notes": "First version: tabs, previews, search as you type, zip built in, safe copying with Stop, undo, drag and drop, on Windows and Linux."
