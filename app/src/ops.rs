@@ -171,6 +171,32 @@ fn same_file(a: &Path, b: &Path) -> bool {
     matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
+/// Several at once: "Clip" makes "Clip 1.mp4", "Clip 2.mp4"... in this order. Numbers that are taken are left out, the endings stay.
+pub fn rename_many(list: &[PathBuf], name: &str) -> (Vec<(PathBuf, PathBuf)>, Option<String>) {
+    let (mut done, mut n) = (vec![], 0);
+    let digits = list.len().to_string().len();
+    for p in list {
+        let old = name_of(p);
+        let ext = if p.is_dir() { "" } else { split_name(&old).1 };
+        loop {
+            n += 1;
+            let to = p.with_file_name(format!("{name} {n:0digits$}{ext}"));
+            if to == *p {
+                break;
+            }
+            match rename_new(p, &to) {
+                Ok(()) => {
+                    done.push((p.clone(), to));
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return (done, Some(format!("{old}: {}", plain(&e)))),
+            }
+        }
+    }
+    (done, None)
+}
+
 /// Bytes and number of files below these, links not followed.
 pub fn measure(paths: &[PathBuf], stop: &AtomicBool) -> (u64, u64) {
     let (mut bytes, mut count) = (0, 0);
@@ -199,11 +225,13 @@ struct Work<'a> {
     ask: &'a mut dyn FnMut(&Path, &Path) -> Answer,
     out: Outcome,
     moving: bool,
+    parts: u64,
+    buf: Vec<u8>,
 }
 
 /// Copies or moves `from` into the folder `to`. `ask` decides when a name is taken there.
 pub fn transfer(job: &Job, from: &[PathBuf], to: &Path, moving: bool, ask: &mut dyn FnMut(&Path, &Path) -> Answer) -> Outcome {
-    let mut w = Work { job, ask, out: Outcome::default(), moving };
+    let mut w = Work { job, ask, out: Outcome::default(), moving, parts: 0, buf: vec![] };
     let real_to = fs::canonicalize(to).unwrap_or_else(|_| to.to_path_buf());
     if !real_to.is_dir() {
         w.out.fail(to, "this folder is not there any more");
@@ -386,7 +414,9 @@ impl Work<'_> {
             return Err(io::Error::other("this is not a normal file"));
         }
         let dir = to.parent().unwrap_or(Path::new(""));
-        let part = free_name(dir, &format!(".floppa-files-{}.part", std::process::id()), false);
+        // a number of its own for every file: no need to ask the disk if the name is free
+        self.parts += 1;
+        let part = dir.join(format!(".floppa-files-{}-{}.part", std::process::id(), self.parts));
         let done = self.write_part(from, &part, meta);
         match done {
             Ok(true) => {
@@ -407,6 +437,8 @@ impl Work<'_> {
         let mut src = fs::File::open(from)?;
         let mut dst = fs::File::options().write(true).create_new(true).open(part)?;
         let mut copied = 0u64;
+        #[allow(unused_mut, unused_assignments)]
+        let mut whole = false;
         #[cfg(target_os = "linux")]
         {
             // the kernel copies; on btrfs and XFS that takes no time and no space
@@ -418,18 +450,22 @@ impl Work<'_> {
                 // SAFETY: both files stay open during the call
                 let n = unsafe { libc::copy_file_range(src.as_raw_fd(), std::ptr::null_mut(), dst.as_raw_fd(), std::ptr::null_mut(), 32 << 20, 0) };
                 if n <= 0 {
-                    break; // the end, or it can't: the loop below reads on from here, and finds the end itself
+                    // the end, or it can't: then the loop below reads on from here and finds the end itself
+                    whole = n == 0 && copied > 0 && copied >= meta.len();
+                    break;
                 }
                 copied += n as u64;
                 self.job.done.fetch_add(n as u64, Relaxed);
             }
         }
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
+        if !whole && self.buf.is_empty() {
+            self.buf = vec![0u8; 1 << 20];
+        }
+        while !whole {
             if self.job.stopped() {
                 return Ok(false);
             }
-            let n = match src.read(&mut buf) {
+            let n = match src.read(&mut self.buf) {
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
@@ -437,7 +473,7 @@ impl Work<'_> {
             if n == 0 {
                 break;
             }
-            dst.write_all(&buf[..n])?;
+            dst.write_all(&self.buf[..n])?;
             copied += n as u64;
             self.job.done.fetch_add(n as u64, Relaxed);
         }
@@ -451,8 +487,8 @@ impl Work<'_> {
         if let Ok(t) = meta.modified() {
             let _ = dst.set_modified(t);
         }
-        drop(dst);
-        let _ = fs::set_permissions(part, meta.permissions());
+        // through the open file: one step less for the disk
+        let _ = dst.set_permissions(meta.permissions());
         Ok(true)
     }
 }
@@ -837,7 +873,7 @@ pub mod tests {
         let f = d.put("x.txt", "1");
         fs::create_dir(d.0.join("to")).unwrap();
         let job = Job::new("");
-        let mut w = Work { job: &job, ask: &mut never, out: Outcome::default(), moving: true };
+        let mut w = Work { job: &job, ask: &mut never, out: Outcome::default(), moving: true, parts: 0, buf: vec![] };
         job.stop.store(true, Relaxed);
         let m = fs::metadata(&f).unwrap();
         assert!(!w.file(&f, &d.0.join("to/x.txt"), &m, false));
@@ -859,6 +895,19 @@ pub mod tests {
         assert_eq!(d.list(), ["to", "x.txt"]);
         assert!(rename_new(&f, &d.put("y.txt", "y")).is_err(), "a new name never replaces");
         assert_eq!(d.read("y.txt"), "y");
+    }
+
+    #[test]
+    fn many_new_names_and_back() {
+        let d = Dir::new("many");
+        let l = [d.put("x.mp4", "x"), d.put("y.tar.gz", "y"), d.put("z", "z")];
+        d.put("Clip 2.tar.gz", "taken");
+        let (done, e) = rename_many(&l, "Clip");
+        assert!(e.is_none());
+        assert_eq!(d.list(), ["Clip 1.mp4", "Clip 2.tar.gz", "Clip 3.tar.gz", "Clip 4"]);
+        assert_eq!((d.read("Clip 2.tar.gz"), d.read("Clip 3.tar.gz")), ("taken".into(), "y".into()));
+        undo(&Undo::Moved(done)).unwrap();
+        assert_eq!(d.list(), ["Clip 2.tar.gz", "x.mp4", "y.tar.gz", "z"]);
     }
 
     #[cfg(unix)]

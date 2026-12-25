@@ -9,7 +9,7 @@ A free file manager for **Windows and Linux**, written in Rust: the same on both
 ## Features
 - Tabs, picture and list view, previews of pictures and videos, search below the folder as soon as you type
 - Copy and move with speed, time left and Stop; asks before anything is replaced
-- Trash, undo, rename in place, new folder, properties
+- Trash, undo, rename in place or many at once, new folder, properties
 - Unpack zip, 7z, rar and tar (also with a password), make zip files
 - Drag files into other programs and back, on Windows, X11 and Wayland; copy and paste files between programs
 - Drives with free space, opening and ejecting; pinned folders; Steam games

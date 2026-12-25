@@ -168,6 +168,7 @@ FEATURES = [
     ("Search that starts when you type", "Just type. It looks in this folder and in everything below it."),
     ("Zip built in", "Unpack zip, 7z, rar and tar files, also with a password, and make new zip files."),
     ("Safe copying", "Speed and time left, and Stop at any moment. A half copied file never takes the real name, and nothing is replaced without asking."),
+    ("Rename many at once", "Select them, press F2, type one name: Clip 1, Clip 2, Clip 3."),
     ("Undo", "Ctrl+Z takes back moving, renaming, copying and deleting to the trash."),
     ("Drag and drop", "Into other programs and back, also on Linux with Wayland."),
     ("Your drives", "How full each one is, and one click before you unplug a USB stick."),
@@ -221,7 +222,7 @@ def features():
 
 
 KEYS = [("Just type", "Search"), ("Enter", "Open"), ("Backspace", "Up one folder"), ("Alt+Left, Alt+Right", "Back and forward (also the side buttons of your mouse)"),
-        ("F2", "Rename"), ("Delete", "Move to trash"), ("Shift+Delete", "Delete for good"), ("Ctrl+Z", "Undo"), ("Ctrl+C, Ctrl+X, Ctrl+V", "Copy, cut, paste. A copied picture becomes a file."),
+        ("F2", "Rename, also several at once"), ("Delete", "Move to trash"), ("Shift+Delete", "Delete for good"), ("Ctrl+Z", "Undo"), ("Ctrl+C, Ctrl+X, Ctrl+V", "Copy, cut, paste. A copied picture becomes a file."),
         ("Ctrl+Shift+N", "New folder"), ("Ctrl+T, Ctrl+W, Ctrl+Tab", "New tab, close tab, next tab"), ("Ctrl+L", "Type a path"), ("Ctrl+H", "Show hidden files"),
         ("Ctrl+1, Ctrl+2", "Pictures or list"), ("Ctrl and mouse wheel", "Bigger or smaller"), ("Middle click", "Open a folder in a new tab"), ("Alt+Enter", "Properties")]
 

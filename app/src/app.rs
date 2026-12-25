@@ -97,6 +97,7 @@ enum Dialog {
     Password { file: PathBuf, text: String, wrong: bool },
     Run(PathBuf),
     New { name: String, folder: bool },
+    Names { list: Vec<PathBuf>, name: String },
     Info(Info),
 }
 
@@ -754,10 +755,18 @@ impl App {
     }
 
     fn start_rename(&mut self) {
-        if let [p] = &self.picked()[..] {
-            if self.tab().place != Place::Trash {
+        if self.tab().place == Place::Trash {
+            return;
+        }
+        match &self.picked()[..] {
+            [] => {}
+            [p] => {
                 self.rename = Some(Rename { text: ops::name_of(p), path: p.clone(), fresh: true });
                 self.see_picked = true;
+            }
+            list => {
+                let first = ops::name_of(&list[0]);
+                self.dialog = Some(Dialog::Names { name: ops::split_name(&first).0.to_string(), list: list.to_vec() });
             }
         }
     }
@@ -2002,7 +2011,7 @@ impl App {
             ui.ctx().copy_text(t.join("\n"));
         }
         ui.separator();
-        if one.is_some() && item(ui, "Rename", "F2") {
+        if item(ui, if one.is_some() { "Rename" } else { "Rename all of them" }, "F2") {
             self.start_rename();
         }
         let packed: Vec<PathBuf> = list.iter().filter(|e| !e.dir && ops::is_packed(&e.name)).map(|e| e.path.clone()).collect();
@@ -2121,6 +2130,7 @@ impl App {
             Dialog::Run(_) => "Start this program?",
             Dialog::New { folder: true, .. } => "New folder",
             Dialog::New { .. } => "New text file",
+            Dialog::Names { .. } => "Rename all of them",
             Dialog::Info(_) => "Properties",
         };
         // the rest of the window rests meanwhile
@@ -2260,6 +2270,37 @@ impl App {
                     a if a.is_some() || enter => {
                         let (n, f) = (name.clone(), *folder);
                         self.make(&n, f);
+                        false
+                    }
+                    _ => true,
+                }
+            }
+            Dialog::Names { list, name } => {
+                let e = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
+                if !e.has_focus() && !e.lost_focus() {
+                    e.request_focus();
+                    let mut s = egui::TextEdit::load_state(ui.ctx(), e.id).unwrap_or_default();
+                    s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(name.chars().count()))));
+                    s.store(ui.ctx(), e.id);
+                }
+                let n = name.trim().to_string();
+                let bad = ops::bad_name(&n);
+                let ext = |p: &PathBuf| if p.is_dir() { String::new() } else { ops::split_name(&ops::name_of(p)).1.to_string() };
+                let digits = list.len().to_string().len();
+                ui.label(RichText::new(bad.map_or_else(|| format!("{n} {:0digits$}{} to {n} {}{}", 1, ext(&list[0]), list.len(), ext(&list[list.len() - 1])), String::from)).color(DIM));
+                match yes_no(ui, "Rename", esc) {
+                    Some(false) => false,
+                    a if (a.is_some() || enter) && bad.is_none() => {
+                        let (done, e) = ops::rename_many(list, &n);
+                        self.pick_next = done.iter().map(|m| m.1.clone()).collect();
+                        match e {
+                            Some(e) => self.say(e),
+                            None => self.say(format!("{} renamed. Ctrl+Z takes it back.", count(done.len(), ""))),
+                        }
+                        if !done.is_empty() {
+                            self.undo.push(Undo::Moved(done));
+                        }
+                        if self.search.is_empty() { self.load() } else { self.search_now() }
                         false
                     }
                     _ => true,
