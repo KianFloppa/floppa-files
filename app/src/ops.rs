@@ -567,6 +567,32 @@ pub fn undo(u: &Undo) -> Result<String, String> {
     }
 }
 
+/// What does the step again after it was undone. Undoing that one leads back once more.
+pub fn turned(u: &Undo) -> Undo {
+    match u {
+        Undo::Moved(l) => Undo::Moved(l.iter().rev().map(|(from, to)| (to.clone(), from.clone())).collect()),
+        // new files go into the trash when undone, and come back from there
+        Undo::Made(l) => Undo::Trashed(l.clone()),
+        Undo::Trashed(l) => Undo::Made(l.clone()),
+    }
+}
+
+/// The checksum (SHA-256) of a file. Empty when it was stopped.
+pub fn checksum(p: &Path, stop: &AtomicBool) -> Result<String, String> {
+    use sha2::Digest;
+    let mut f = fs::File::open(p).map_err(|e| plain(&e))?;
+    let (mut h, mut buf) = (sha2::Sha256::new(), vec![0u8; 1 << 20]);
+    loop {
+        if stop.load(Relaxed) {
+            return Ok(String::new());
+        }
+        match io::Read::read(&mut f, &mut buf).map_err(|e| plain(&e))? {
+            0 => return Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect()),
+            n => h.update(&buf[..n]),
+        }
+    }
+}
+
 /// An error in words a person understands.
 pub fn plain(e: &io::Error) -> String {
     match e.kind() {
@@ -770,6 +796,30 @@ pub mod tests {
     }
     fn never(_: &Path, _: &Path) -> Answer {
         panic!("asked without a reason")
+    }
+
+    #[test]
+    fn undo_and_again() {
+        let d = Dir::new("again");
+        let (a, b, c) = (d.put("a", "1"), d.0.join("b"), d.0.join("c"));
+        // a to b, then b to c, as one step
+        let step = Undo::Moved(vec![(a.clone(), b.clone()), (b.clone(), c.clone())]);
+        fs::rename(&a, &c).unwrap();
+        undo(&step).unwrap();
+        assert!(there(&a) && !there(&c));
+        undo(&turned(&step)).unwrap();
+        assert!(!there(&a) && there(&c));
+        assert_eq!(turned(&turned(&step)), step);
+        assert_eq!(checksum(&c, &AtomicBool::new(false)).unwrap(), "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b");
+        #[cfg(unix)]
+        {
+            let l = crate::plat::link(&c, &d.0).unwrap();
+            assert_eq!((name_of(&l), fs::read_link(&l).unwrap()), ("Link to c".to_string(), c.clone()));
+            crate::plat::set_rights(&c, true, Some(true)).unwrap();
+            assert_eq!(crate::plat::rights(&c), Some((true, Some(true))));
+            crate::plat::set_rights(&c, false, Some(false)).unwrap();
+            assert_eq!(crate::plat::rights(&c), Some((false, Some(false))));
+        }
     }
 
     #[test]

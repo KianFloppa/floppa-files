@@ -9,15 +9,15 @@ A free file manager for **Windows and Linux**, written in Rust: the same on both
 ## Features
 - Tabs, two folders side by side, picture and list view, previews of pictures and videos, search below the folder as soon as you type
 - Copy and move with speed, time left and Stop; asks before anything is replaced
-- Trash, undo, rename in place or many at once, new folder, properties
-- Look into zip files like into folders; unpack zip, 7z, rar and tar (also with a password), make zip files
+- Trash, undo and redo, rename in place or many at once, new folder, properties, checksum, links and shortcuts
+- Look into zip files like into folders; unpack zip, 7z, rar and tar (also with a password), make zip files, put files into a zip and delete them out of it
 - Drag files into other programs and back, on Windows, X11 and Wayland; copy and paste files between programs
 - Drives with free space, opening and ejecting; pinned folders; Steam games
 - Linux: "Show in folder" of browsers and Steam (`org.freedesktop.FileManager1`)
 
 - Looks for a newer version once a day (not when the system's package manager installed it)
 
-Not there yet: network addresses and phones on Linux, putting files into a zip.
+Not there yet: network addresses and phones on Linux.
 
 ## How it is built
 | File | What it does |

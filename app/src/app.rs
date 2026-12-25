@@ -123,6 +123,8 @@ enum Msg {
     Updated(Result<(), String>),
     /// Asked with the button: the newest version, or no answer
     Newest(Option<(String, String)>),
+    /// the folders in a folder, for the address bar
+    Dirs(PathBuf, Vec<String>),
     Programs(PathBuf, Vec<Program>),
     #[cfg(target_os = "linux")]
     Drag(plat::wl::Event),
@@ -166,6 +168,9 @@ struct Info {
     many: usize,
     sum: Arc<(AtomicU64, AtomicU64, AtomicBool)>,
     stop: Arc<AtomicBool>,
+    rights: Option<(bool, Option<bool>)>,
+    /// asked for with the button; empty while it is being worked out
+    check: Option<Arc<std::sync::Mutex<String>>>,
 }
 
 impl Drop for Info {
@@ -243,6 +248,12 @@ pub struct App {
     running: Vec<Running>,
     next_job: u64,
     undo: Vec<Undo>,
+    redo: Vec<Undo>,
+    /// closed tabs, the last one at the end
+    closed: Vec<Place>,
+    /// for the address being typed: a folder, the folders in it, and which one is chosen
+    dirs: (PathBuf, Vec<String>, Option<usize>),
+    typed: bool,
     cut: HashSet<PathBuf>,
     message: Option<(String, Instant)>,
     /// a newer version: number and checksum
@@ -379,6 +390,10 @@ impl App {
             running: vec![],
             next_job: 0,
             undo: vec![],
+            redo: vec![],
+            closed: vec![],
+            dirs: Default::default(),
+            typed: false,
             cut: HashSet::new(),
             message: None,
             update: None,
@@ -559,7 +574,8 @@ impl App {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        self.s.tabs.remove(i);
+        let t = self.s.tabs.remove(i);
+        self.closed.push(t.place);
         let to = if i < self.s.cur { self.s.cur - 1 } else { self.s.cur.min(self.s.tabs.len() - 1) };
         self.switch(to);
     }
@@ -794,6 +810,9 @@ impl App {
         if files.is_empty() {
             return;
         }
+        if let Some((z, inside)) = crate::packed::split(&to) {
+            return self.zip_in(files, z, inside);
+        }
         let n = files.len();
         let what = if n == 1 { ops::name_of(&files[0]) } else { format!("{n} items") };
         let title = format!("{} {what} to {}", if moving { "Moving" } else { "Copying" }, Place::Dir(to.clone()).title());
@@ -830,7 +849,9 @@ impl App {
             What::Transfer(false) | What::Pack | What::Unpack => Some(Undo::Made(out.made.clone())).filter(|_| !out.made.is_empty()),
             What::Delete => None,
         };
-        self.undo.extend(undo);
+        if let Some(u) = undo {
+            self.did(u);
+        }
         match &out.errors[..] {
             [] => {}
             [one] => self.say(one.clone()),
@@ -850,12 +871,12 @@ impl App {
             return self.ask_delete();
         }
         if self.dir().is_none() {
-            return self.say("Files inside a zip can't be deleted one by one");
+            return self.ask_delete();
         }
         match plat::trash(&list) {
             Ok(()) => {
                 let n = list.len();
-                self.undo.push(Undo::Trashed(list));
+                self.did(Undo::Trashed(list));
                 self.say(format!("{} in the trash. Ctrl+Z brings {} back.", if n == 1 { "It is".into() } else { format!("{n} items are") }, if n == 1 { "it" } else { "them" }));
             }
             Err(e) => {
@@ -867,16 +888,24 @@ impl App {
     }
 
     fn ask_delete(&mut self) {
-        if let Place::Zip(..) = self.place() {
-            return;
-        }
+        let why = if let Place::Zip(z, _) = self.place() { format!("This takes it out of {} for good.", ops::name_of(&z)) } else { String::new() };
         let l = self.picked();
         if !l.is_empty() {
-            self.dialog = Some(Dialog::Delete(l, String::new()));
+            self.dialog = Some(Dialog::Delete(l, why));
         }
     }
 
     fn delete(&mut self, list: Vec<PathBuf>) {
+        if let Place::Zip(z, _) = self.place() {
+            let what: Vec<PathBuf> = list.iter().filter_map(|p| p.strip_prefix(&z).ok().filter(|i| !i.as_os_str().is_empty()).map(Path::to_path_buf)).collect();
+            return self.job(format!("Changing {}", ops::name_of(&z)), move |job, _| {
+                let mut out = Outcome::default();
+                if let Err(e) = crate::packed::remove(job, &z, &what) {
+                    out.errors.extend(Some(e).filter(|e| !e.is_empty()));
+                }
+                Some((What::Delete, out))
+            });
+        }
         let t: Vec<Trashed> = list.iter().filter_map(|p| self.s.trashed.get(p).cloned()).collect();
         let title = format!("Deleting {} item{}", list.len(), if list.len() == 1 { "" } else { "s" });
         self.job(title, move |job, _| Some((What::Delete, if t.is_empty() { ops::delete(job, &list) } else { plat::trash_delete(&t, job) })));
@@ -891,13 +920,78 @@ impl App {
         self.load();
     }
 
+    /// A step that can be taken back. What was undone before can't be done again after it.
+    fn did(&mut self, u: Undo) {
+        self.undo.push(u);
+        self.redo.clear();
+    }
+
     fn undo(&mut self) {
         let Some(u) = self.undo.pop() else { return self.say("Nothing to undo") };
-        let r = ops::undo(&u);
-        if let Undo::Moved(l) = &u {
+        match ops::undo(&u) {
+            Ok(t) => {
+                self.say(format!("{t}. Ctrl+Y does it again."));
+                self.redo.push(u.clone());
+            }
+            Err(e) => self.say(format!("Couldn't undo: {e}")),
+        }
+        self.show_step(&u);
+    }
+
+    fn redo(&mut self) {
+        let Some(u) = self.redo.pop() else { return self.say("Nothing to do again") };
+        let again = ops::turned(&u);
+        match ops::undo(&again) {
+            Ok(_) => {
+                self.say("Done again");
+                self.undo.push(u);
+            }
+            Err(e) => self.say(format!("Couldn't do it again: {e}")),
+        }
+        self.show_step(&again);
+    }
+
+    fn show_step(&mut self, u: &Undo) {
+        if let Undo::Moved(l) = u {
             self.s.pick_next = l.iter().map(|m| m.0.clone()).collect();
         }
-        self.say(r.unwrap_or_else(|e| format!("Couldn't undo: {e}")));
+        self.both(|a| a.load());
+    }
+
+    /// Puts files into a zip file. The originals always stay.
+    fn zip_in(&mut self, files: Vec<PathBuf>, z: PathBuf, inside: PathBuf) {
+        // taken out of this very zip a moment ago
+        if files.iter().all(|f| f.starts_with(hand_over())) && matches!(self.place(), Place::Zip(here, _) if here == z) {
+            return;
+        }
+        self.job(format!("Putting {} into {}", count(files.len(), "").trim(), ops::name_of(&z)), move |job, tell| {
+            let mut out = Outcome::default();
+            out.mixed = true;
+            match crate::packed::put(job, &z, &inside, &files) {
+                Ok(n) => tell(Msg::Say(format!("{} in {}. The originals stay.", if n == 1 { "It is".into() } else { format!("{n} items are") }, ops::name_of(&z)))),
+                Err(e) if e.is_empty() => {}
+                Err(e) => out.errors.push(e),
+            }
+            Some((What::Pack, out))
+        });
+    }
+
+    fn link(&mut self) {
+        let Some(d) = self.dir() else { return };
+        let (mut made, mut bad) = (vec![], None);
+        for p in self.picked() {
+            match plat::link(&p, &d) {
+                Ok(l) => made.push(l),
+                Err(e) => bad = Some(e),
+            }
+        }
+        if let Some(e) = bad {
+            self.say(e);
+        }
+        if !made.is_empty() {
+            self.s.pick_next = made.clone();
+            self.did(Undo::Made(made));
+        }
         self.load();
     }
 
@@ -959,7 +1053,7 @@ impl App {
         let to = r.path.with_file_name(&name);
         match ops::rename_new(&r.path, &to) {
             Ok(()) => {
-                self.undo.push(Undo::Moved(vec![(r.path, to.clone())]));
+                self.did(Undo::Moved(vec![(r.path, to.clone())]));
                 self.s.pick_next = vec![to];
                 if self.s.search.is_empty() { self.load() } else { self.search_now() }
             }
@@ -976,7 +1070,7 @@ impl App {
         let r = if folder { std::fs::create_dir(&p) } else { std::fs::File::options().write(true).create_new(true).open(&p).map(|_| ()) };
         match r {
             Ok(()) => {
-                self.undo.push(Undo::Made(vec![p.clone()]));
+                self.did(Undo::Made(vec![p.clone()]));
                 self.stop_search();
                 self.s.pick_next = vec![p];
                 self.load();
@@ -1013,8 +1107,17 @@ impl App {
         }
     }
 
+    /// Where new things go: this folder, or this place in a zip file.
+    fn goal(&self) -> Option<PathBuf> {
+        match self.place() {
+            Place::Dir(d) => Some(d),
+            Place::Zip(z, i) => Some(z.join(i)),
+            Place::Trash => None,
+        }
+    }
+
     fn paste(&mut self) {
-        let Some(to) = self.dir() else { return };
+        let Some(to) = self.goal() else { return };
         #[cfg(target_os = "linux")]
         let got = match &self.wl {
             Some(w) => w.paste(),
@@ -1024,7 +1127,7 @@ impl App {
         let got = clip_files(&self.cut);
         match got {
             Some((files, cut)) => {
-                if cut {
+                if cut && crate::packed::split(&to).is_none() {
                     self.cut.clear();
                     #[cfg(target_os = "linux")]
                     if let Some(w) = &self.wl {
@@ -1039,12 +1142,12 @@ impl App {
 
     /// A screenshot on the clipboard becomes a file.
     fn paste_picture(&mut self, to: PathBuf) {
-        let Ok(i) = arboard::Clipboard::new().and_then(|mut c| c.get_image()) else { return self.say("There are no files to paste") };
+        let Some(Ok(i)) = self.dir().map(|_| arboard::Clipboard::new().and_then(|mut c| c.get_image())) else { return self.say("There are no files to paste") };
         let Some(i) = image::RgbaImage::from_raw(i.width as u32, i.height as u32, i.bytes.into_owned()) else { return };
         let p = ops::free_name(&to, "Picture.png", false);
         match i.save(&p) {
             Ok(()) => {
-                self.undo.push(Undo::Made(vec![p.clone()]));
+                self.did(Undo::Made(vec![p.clone()]));
                 self.s.pick_next = vec![p];
                 self.load();
             }
@@ -1185,6 +1288,11 @@ impl App {
                 }
             }
             Msg::Update(v, sum) => self.update = Some((v, sum)),
+            Msg::Dirs(d, l) => {
+                if d == self.dirs.0 {
+                    self.dirs.1 = l;
+                }
+            }
             Msg::Newest(None) => {
                 self.checked = Some(("Could not check. Is the internet on?".into(), ACCENT));
                 self.say("Could not check for updates. Is the internet on?");
@@ -1247,6 +1355,12 @@ impl App {
         }
         let ctrl = Modifiers::COMMAND;
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        if hit(ctrl | Modifiers::SHIFT, Key::T) {
+            match self.closed.pop() {
+                Some(p) => self.new_tab(p),
+                None => self.say("No tab was closed"),
+            }
+        }
         if hit(ctrl, Key::T) {
             self.new_tab(self.place());
         }
@@ -1265,6 +1379,9 @@ impl App {
         }
         if hit(ctrl, Key::L) {
             self.edit_path();
+        }
+        if hit(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab) {
+            self.switch((self.s.cur + self.s.tabs.len() - 1) % self.s.tabs.len());
         }
         if hit(Modifiers::CTRL, Key::Tab) {
             self.switch((self.s.cur + 1) % self.s.tabs.len());
@@ -1298,6 +1415,9 @@ impl App {
             let all = self.s.shown.iter().map(|e| e.path.clone()).collect();
             let cur = self.s.cur;
             self.s.tabs[cur].picked = all;
+        }
+        if hit(ctrl | Modifiers::SHIFT, Key::Z) || hit(ctrl, Key::Y) {
+            self.redo();
         }
         if hit(ctrl, Key::Z) {
             self.undo();
@@ -1412,6 +1532,8 @@ impl App {
     }
 
     fn edit_path(&mut self) {
+        self.typed = false;
+        self.dirs = Default::default();
         self.s.typing = Some(self.dir().map_or_else(String::new, |d| d.to_string_lossy().into_owned()));
         self.s.focus_path = true;
     }
@@ -1459,7 +1581,8 @@ impl App {
             s.2.store(true, Relaxed);
             ctx.request_repaint();
         });
-        self.dialog = Some(Dialog::Info(Info { e, many: list.len(), sum, stop }));
+        let rights = if list.len() == 1 { plat::rights(&e.path) } else { None };
+        self.dialog = Some(Dialog::Info(Info { e, many: list.len(), sum, stop, rights, check: None }));
     }
 
     fn open_drive(&mut self, d: &Drive, tab: bool) {
@@ -1735,10 +1858,81 @@ impl App {
         }
     }
 
+    /// Folders that fit what is being typed. They are read on another thread and are there a moment later.
+    fn suggest(&mut self, t: &str) -> Vec<String> {
+        if !self.typed || t.contains("://") {
+            return vec![];
+        }
+        let cut = t.rfind(['/', std::path::MAIN_SEPARATOR]).map_or(0, |i| i + 1);
+        let (base, start) = t.split_at(cut);
+        let dir = match base.strip_prefix('~') {
+            Some(r) => plat::home().join(r.trim_start_matches(['/', '\\'])),
+            None => self.dir().unwrap_or_else(plat::home).join(base),
+        };
+        if dir != self.dirs.0 {
+            self.dirs = (dir.clone(), vec![], None);
+            let tell = self.teller();
+            std::thread::spawn(move || {
+                let mut l: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                l.sort_by(|a, b| fsx::natural(&a.to_lowercase(), &b.to_lowercase()));
+                tell(Msg::Dirs(dir, l));
+            });
+        }
+        let low = start.to_lowercase();
+        let l: Vec<String> = self.dirs.1.iter().filter(|n| n.to_lowercase().starts_with(&low) && (!n.starts_with('.') || low.starts_with('.'))).take(10).cloned().collect();
+        if l.len() == 1 && l[0] == start { vec![] } else { l }
+    }
+
     /// Where we are, each part a button; a click next to them makes it text.
     fn path(&mut self, ui: &mut Ui, r: Rect, resp: egui::Response) {
         if let Some(mut t) = self.s.typing.take() {
-            let e = ui.put(r, egui::TextEdit::singleline(&mut t).margin(egui::Margin::symmetric(10, 7)));
+            let list = self.suggest(&t);
+            let step = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+            if !list.is_empty() {
+                let at = self.dirs.2;
+                if step(Key::ArrowDown) {
+                    self.dirs.2 = Some(at.map_or(0, |a| (a + 1) % list.len()));
+                }
+                if step(Key::ArrowUp) {
+                    self.dirs.2 = Some(at.map_or(list.len() - 1, |a| (a + list.len() - 1) % list.len()));
+                }
+            }
+            let mut take = step(Key::Tab).then(|| list.get(self.dirs.2.unwrap_or(0)).cloned()).flatten();
+            if self.dirs.2.is_some_and(|a| a < list.len()) && step(Key::Enter) {
+                take = list.get(self.dirs.2.unwrap()).cloned();
+            }
+            if !list.is_empty() {
+                egui::Area::new(ui.scope_id().with("folders")).order(egui::Order::Foreground).fixed_pos(r.left_bottom() + vec2(0.0, 4.0)).show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_width(r.width().min(420.0) - 14.0);
+                        for (i, n) in list.iter().enumerate() {
+                            // at the press: the click would come after the text has lost the keyboard
+                            let b = ui.selectable_label(self.dirs.2 == Some(i), n);
+                            if b.contains_pointer() && ui.input(|i| i.pointer.primary_pressed()) {
+                                take = Some(n.clone());
+                            }
+                        }
+                    });
+                });
+            }
+            let e = ui.put(r, egui::TextEdit::singleline(&mut t).lock_focus(true).margin(egui::Margin::symmetric(10, 7)));
+            if e.changed() {
+                self.typed = true;
+                self.dirs.2 = None;
+            }
+            if let Some(n) = take {
+                let cut = t.rfind(['/', std::path::MAIN_SEPARATOR]).map_or(0, |i| i + 1);
+                t.truncate(cut);
+                t += &n;
+                t.push(std::path::MAIN_SEPARATOR);
+                self.dirs.2 = None;
+                e.request_focus();
+                let mut s = egui::TextEdit::load_state(ui.ctx(), e.id).unwrap_or_default();
+                s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(t.chars().count()))));
+                s.store(ui.ctx(), e.id);
+                self.s.typing = Some(t);
+                return;
+            }
             if std::mem::take(&mut self.s.focus_path) {
                 e.request_focus();
                 if let Some(mut s) = egui::TextEdit::load_state(ui.ctx(), e.id) {
@@ -1969,7 +2163,7 @@ impl App {
         });
         self.s.tabs[cur].scroll = out.state.clamped_offset().y;
         // dropped anywhere that is not a folder: into this folder
-        if let Some(d) = self.dir() {
+        if let Some(d) = self.goal() {
             if self.target.is_none() && self.drop_target(area, &d) {
                 ui.painter().rect_stroke(area.shrink(2.0), 6.0, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
             }
@@ -2085,7 +2279,7 @@ impl App {
         // renaming can empty the list in the middle of painting it
         let Some(e) = self.s.shown.get(i).cloned() else { return };
         let picked = self.tab().picked.contains(&e.path);
-        let target = e.dir && self.dir().is_some() && self.drop_target(r, &e.path);
+        let target = (e.dir && self.goal().is_some() || !e.dir && self.dir().is_some() && crate::packed::can(&e.name)) && self.drop_target(r, &e.path);
         let faint = e.hidden || self.cut.contains(&e.path);
         let col = if faint { DIM } else { TEXT };
         let back = if picked { PICKED } else if hover { HOVER } else { Color32::TRANSPARENT };
@@ -2239,6 +2433,12 @@ impl App {
                 }
                 ui.separator();
             }
+            if !list.is_empty() && item(ui, "Delete out of the zip", "Del") {
+                self.ask_delete();
+            }
+            if item(ui, "Paste", "Ctrl+V") {
+                self.paste();
+            }
             if item(ui, "Unpack everything", "") {
                 self.unpack(&[z], None);
             }
@@ -2258,6 +2458,9 @@ impl App {
             }
             if item(ui, "Undo", "Ctrl+Z") {
                 self.undo();
+            }
+            if !self.redo.is_empty() && item(ui, "Do it again", "Ctrl+Y") {
+                self.redo();
             }
             ui.separator();
             self.sort_menu(ui);
@@ -2305,6 +2508,20 @@ impl App {
                         }
                     }
                 });
+                if !e.dir && l.len() > 1 {
+                    ui.menu_button("Always open this kind with", |ui| {
+                        for (i, p) in l.iter().take(14).enumerate() {
+                            if ui.radio(i == 0, &p.name).clicked() {
+                                match plat::make_default(&p.id, &e.path) {
+                                    Ok(()) => self.say(format!("Files like {} open with {} now", e.name, p.name)),
+                                    Err(m) => self.say(m),
+                                }
+                                self.programs = None;
+                                ui.close();
+                            }
+                        }
+                    });
+                }
             } else if !e.dir && cfg!(windows) && item(ui, "Open with...", "") {
                 plat::ask_program(&e.path);
             }
@@ -2327,6 +2544,9 @@ impl App {
         let packed: Vec<PathBuf> = list.iter().filter(|e| !e.dir && ops::is_packed(&e.name)).map(|e| e.path.clone()).collect();
         if packed.len() == list.len() && item(ui, "Unpack here", "") {
             self.unpack(&packed, None);
+        }
+        if item(ui, plat::LINK, "") {
+            self.link();
         }
         if item(ui, "Make a zip file", "") {
             self.pack();
@@ -2608,7 +2828,7 @@ impl App {
                             None => self.say(format!("{} renamed. Ctrl+Z takes it back.", count(done.len(), ""))),
                         }
                         if !done.is_empty() {
-                            self.undo.push(Undo::Moved(done));
+                            self.did(Undo::Moved(done));
                         }
                         if self.s.search.is_empty() { self.load() } else { self.search_now() }
                         false
@@ -2638,6 +2858,49 @@ impl App {
                         line("In", p.display().to_string());
                     }
                 });
+                if let Some((mut only, mut run)) = i.rights {
+                    ui.add_space(8.0);
+                    let mut new = ui.checkbox(&mut only, "Can only be read, not changed").changed();
+                    if let Some(r) = &mut run {
+                        new |= ui.checkbox(r, "May be run as a program").changed();
+                    }
+                    if new {
+                        if let Err(e) = plat::set_rights(&i.e.path, only, run) {
+                            self.say(e);
+                        }
+                        i.rights = plat::rights(&i.e.path);
+                    }
+                }
+                if i.many <= 1 && !i.e.dir {
+                    ui.add_space(8.0);
+                    match &i.check {
+                        None => {
+                            if ui.button("Work out the checksum").on_hover_text("SHA-256. Websites name it so that you can see if a download is complete and unchanged.").clicked() {
+                                let c: Arc<std::sync::Mutex<String>> = Arc::default();
+                                i.check = Some(c.clone());
+                                let (p, stop, ctx) = (i.e.path.clone(), i.stop.clone(), self.ctx.clone());
+                                std::thread::spawn(move || {
+                                    let t = ops::checksum(&p, &stop).unwrap_or_else(|e| e);
+                                    *c.lock().unwrap() = t;
+                                    ctx.request_repaint();
+                                });
+                            }
+                        }
+                        Some(c) => {
+                            let t = c.lock().unwrap().clone();
+                            if t.is_empty() {
+                                ui.label(RichText::new("Working out the checksum...").color(DIM));
+                            } else {
+                                ui.label(RichText::new("Checksum (SHA-256)").color(DIM));
+                                ui.add(egui::Label::new(RichText::new(&t).monospace().size(11.5)).wrap());
+                                if ui.button("Copy the checksum").clicked() {
+                                    ui.ctx().copy_text(t);
+                                    self.say("Copied");
+                                }
+                            }
+                        }
+                    }
+                }
                 ui.add_space(8.0);
                 !(ui.button("Close").clicked() || esc || enter)
             }
@@ -2652,6 +2915,10 @@ impl App {
             if self.over.is_some() {
                 let moving = target.as_ref().map(|t| {
                     let m = ctx.input(|i| i.modifiers);
+                    // into a zip is always a copy: a program that hears "move" deletes its file
+                    if crate::packed::split(t).is_some() {
+                        return false;
+                    }
                     let same = self.held.as_ref().and_then(|h| h.files.first()).is_some_and(|f| plat::same_drive(f, t));
                     if m.ctrl || m.shift { m.shift } else { same }
                 });
@@ -2680,7 +2947,7 @@ impl App {
             self.over = None;
         }
         if !dropped.is_empty() {
-            if let Some(to) = self.last_target.take().or_else(|| self.dir()) {
+            if let Some(to) = self.last_target.take().or_else(|| self.goal()) {
                 self.drop_on(dropped, to, None);
             }
         } else if self.held.as_ref().is_some_and(|h| !h.outside) && released {

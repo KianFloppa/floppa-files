@@ -277,6 +277,42 @@ pub fn programs(_: &Path) -> Vec<Program> {
     vec![]
 }
 
+/// Windows' own "Open with" window has a tick for that.
+pub fn make_default(_: &str, _: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+pub const LINK: &str = "Make a shortcut here";
+
+pub fn link(to: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let at = crate::ops::free_name(dir, &format!("{} - Shortcut.lnk", crate::ops::name_of(to).trim_end_matches([':', '\\'])), false);
+    let (goal, file) = (wide(to), wide(&at));
+    let folder = wide(to.parent().unwrap_or(to));
+    thread_start();
+    // SAFETY: the texts end with a zero and live through the calls
+    let r = unsafe {
+        windows::Win32::System::Com::CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER).and_then(|l| {
+            l.SetPath(PCWSTR(goal.as_ptr()))?;
+            if to.is_file() {
+                l.SetWorkingDirectory(PCWSTR(folder.as_ptr()))?;
+            }
+            windows::core::Interface::cast::<windows::Win32::System::Com::IPersistFile>(&l)?.Save(PCWSTR(file.as_ptr()), true)
+        })
+    };
+    r.map(|_| at).map_err(|e| e.message())
+}
+
+/// (can only be read, may be run as a program: that is not a thing here)
+pub fn rights(p: &Path) -> Option<(bool, Option<bool>)> {
+    std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| (m.permissions().readonly(), None))
+}
+
+pub fn set_rights(p: &Path, read_only: bool, _: Option<bool>) -> Result<(), String> {
+    let mut r = std::fs::metadata(p).map_err(|e| crate::ops::plain(&e))?.permissions();
+    r.set_readonly(read_only);
+    std::fs::set_permissions(p, r).map_err(|e| crate::ops::plain(&e))
+}
+
 pub fn open_with(_: &str, _: &[PathBuf]) -> Result<(), String> {
     Err("Use \"Open with...\"".into())
 }

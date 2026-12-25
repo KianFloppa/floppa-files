@@ -530,6 +530,38 @@ pub fn open_with(id: &str, files: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
+/// From now on this kind of file opens with that program.
+pub fn make_default(id: &str, p: &Path) -> Result<(), String> {
+    let t = mime(&crate::ops::name_of(p)).ok_or("The system doesn't know this kind of file")?;
+    let ok = Command::new("xdg-mime").args(["default", id, &t]).status().is_ok_and(|s| s.success());
+    if ok { Ok(()) } else { Err("The system didn't take the change".into()) }
+}
+
+pub const LINK: &str = "Make a link here";
+
+pub fn link(to: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let at = crate::ops::free_name(dir, &format!("Link to {}", crate::ops::name_of(to)), to.is_dir());
+    std::os::unix::fs::symlink(to, &at).map_err(|e| crate::ops::plain(&e)).map(|_| at)
+}
+
+/// (can only be read, may be run as a program). None when it isn't ours to change.
+pub fn rights(p: &Path) -> Option<(bool, Option<bool>)> {
+    let m = fs::symlink_metadata(p).ok().filter(|m| !m.file_type().is_symlink())?;
+    // SAFETY: only asks who we are
+    let ours = m.uid() == unsafe { libc::geteuid() };
+    ours.then(|| (m.mode() & 0o200 == 0, m.is_file().then_some(m.mode() & 0o100 != 0)))
+}
+
+pub fn set_rights(p: &Path, read_only: bool, run: Option<bool>) -> Result<(), String> {
+    let old = fs::metadata(p).map_err(|e| crate::ops::plain(&e))?.mode() & 0o7777;
+    let mut m = if read_only { old & !0o222 } else { old | 0o200 };
+    if let Some(run) = run {
+        // whoever may read it may also run it
+        m = if run { m | (m & 0o444) >> 2 } else { m & !0o111 };
+    }
+    fs::set_permissions(p, fs::Permissions::from_mode(m)).map_err(|e| crate::ops::plain(&e))
+}
+
 /// Linux has the list above; Windows asks with its own window.
 pub fn ask_program(_p: &Path) -> bool {
     false

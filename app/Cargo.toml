@@ -1,6 +1,6 @@
 [package]
 name = "floppa-files"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Floppa Files: the same file manager on Windows and Linux"
 license = "MIT"
