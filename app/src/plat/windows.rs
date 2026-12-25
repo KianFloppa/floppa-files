@@ -370,13 +370,19 @@ pub fn thumb(p: &Path, _: i64) -> Option<image::RgbaImage> {
 pub struct Watch {
     changed: Arc<dyn Fn() + Send + Sync>,
     round: Arc<AtomicU64>,
+    dir: Option<PathBuf>,
 }
 
 impl Watch {
     pub fn new(changed: impl Fn() + Send + Sync + 'static) -> Watch {
-        Watch { changed: Arc::new(changed), round: Arc::default() }
+        Watch { changed: Arc::new(changed), round: Arc::default(), dir: None }
     }
     pub fn follow(&mut self, dir: Option<&Path>) {
+        // looking at the same folder again: the thread for it still runs
+        if self.dir.as_deref() == dir && dir.is_some_and(Path::exists) {
+            return;
+        }
+        self.dir = dir.map(Path::to_path_buf);
         let n = self.round.fetch_add(1, Relaxed) + 1;
         let (Some(dir), changed, round) = (dir.map(wide), self.changed.clone(), self.round.clone()) else { return };
         std::thread::spawn(move || {
@@ -410,6 +416,8 @@ mod tests {
     fn trash_and_back() {
         let d = Dir::new("bin");
         let a = d.put("x\\eins ä.txt", "one");
+        // the bin notes the long form, test machines have RUNNER~1 in their path
+        let a = PathBuf::from(std::fs::canonicalize(a).unwrap().to_string_lossy().trim_start_matches("\\\\?\\"));
         trash(&[a.clone()]).unwrap();
         assert!(!a.exists());
         assert!(trash_list().iter().any(|t| t.from == a), "{:?}", trash_list());

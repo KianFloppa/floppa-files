@@ -564,6 +564,9 @@ impl App {
 
     fn picked_entries(&self) -> Vec<Entry> {
         let p = &self.tab().picked;
+        if p.is_empty() {
+            return vec![];
+        }
         self.shown.iter().filter(|e| p.contains(&e.path)).cloned().collect()
     }
 

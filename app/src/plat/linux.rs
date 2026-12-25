@@ -632,7 +632,21 @@ impl Watch {
         if fd >= 0 {
             std::thread::spawn(move || {
                 let mut b = [0u8; 8192];
-                while unsafe { libc::read(fd, b.as_mut_ptr().cast(), b.len()) } > 0 {
+                loop {
+                    let n = unsafe { libc::read(fd, b.as_mut_ptr().cast(), b.len()) };
+                    if n <= 0 {
+                        break;
+                    }
+                    // the note that a folder is not watched any more is an answer to ourselves, not a change
+                    let (mut at, mut real) = (0, false);
+                    while at + 16 <= n as usize {
+                        let num = |o: usize| u32::from_ne_bytes(b[at + o..at + o + 4].try_into().unwrap());
+                        real |= num(4) & libc::IN_IGNORED == 0;
+                        at += 16 + num(12) as usize;
+                    }
+                    if !real {
+                        continue;
+                    }
                     // many changes at once are one change for us
                     std::thread::sleep(std::time::Duration::from_millis(120));
                     let mut more: libc::c_int = 0;
@@ -650,12 +664,14 @@ impl Watch {
         use libc::*;
         // SAFETY: valid C string for the time of the call
         unsafe {
-            if self.wd >= 0 {
-                inotify_rm_watch(self.fd, self.wd);
-            }
-            self.wd = dir.and_then(|d| CString::new(d.as_os_str().as_bytes()).ok()).map_or(-1, |c| {
+            // the same folder again gives the same number and disturbs nothing
+            let new = dir.and_then(|d| CString::new(d.as_os_str().as_bytes()).ok()).map_or(-1, |c| {
                 inotify_add_watch(self.fd, c.as_ptr(), IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR)
             });
+            if self.wd >= 0 && self.wd != new {
+                inotify_rm_watch(self.fd, self.wd);
+            }
+            self.wd = new;
         }
     }
 }
@@ -744,6 +760,26 @@ NAME="/dev/zram0" LABEL="zram0" FSTYPE="swap" SIZE="1" MOUNTPOINTS="[SWAP]" RM="
         });
         let short: Vec<_> = d.iter().map(|d| (d.name.as_str(), d.at.as_deref().and_then(|p| p.to_str()), d.removable)).collect();
         assert_eq!(short, [("FloppaOS", Some("/"), false), ("Windows drive", None, false), ("My Stick", Some("/run/media/k/My Stick"), true)]);
+    }
+
+    #[test]
+    fn one_change_is_heard_once() {
+        let d = Dir::new("watch");
+        let e = Dir::new("watch2");
+        let (send, got) = std::sync::mpsc::channel();
+        let mut w = Watch::new(move || drop(send.send(())));
+        w.follow(Some(&d.0));
+        d.put("new.txt", "x");
+        let wait = |ms| got.recv_timeout(std::time::Duration::from_millis(ms)).is_ok();
+        assert!(wait(3000));
+        // looking again must not be a change by itself, or the window would never rest
+        w.follow(Some(&d.0));
+        w.follow(Some(&e.0));
+        assert!(!wait(500));
+        d.put("old place.txt", "x");
+        assert!(!wait(400));
+        e.put("a.txt", "x");
+        assert!(wait(3000));
     }
 
     #[test]
