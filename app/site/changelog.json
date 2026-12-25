@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.3",
+  "date": "2026-12-25",
+  "notes": "Check for updates with a button in the menu: it tells you if you have the newest version. Windows shows the new logo after an update."
+ },
+ {
   "version": "0.1.2",
   "date": "2026-12-25",
   "notes": "New logo. Two folders side by side: press F3 and drag files across. Open a zip file like a folder and take out what you need. The app now updates itself."
