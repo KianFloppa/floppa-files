@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.2",
+  "date": "2026-12-25",
+  "notes": "New logo. Two folders side by side: press F3 and drag files across. Open a zip file like a folder and take out what you need. The app now updates itself."
+ },
+ {
   "version": "0.1.1",
   "date": "2026-12-25",
   "notes": "Rename many files at once with F2. Copying thousands of small files takes half the time."

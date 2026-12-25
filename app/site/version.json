@@ -1,13 +1,13 @@
 {
-  "version": "0.1.1",
-  "notes": "Rename many files at once with F2. Copying thousands of small files takes half the time.",
+  "version": "0.1.2",
+  "notes": "New logo. Two folders side by side: press F3 and drag files across. Open a zip file like a folder and take out what you need. The app now updates itself.",
   "date": "2026-12-25",
   "windows": {
     "file": "FloppaFiles.exe",
-    "sha256": "9e92cbc2883aa4e2036370ee12d51aa045b4b0d0b73d2c4c4c990e7a0a033703"
+    "sha256": "20bc430ed4ff2ad41dc17cf6c71a9e608fd3f0591c5e58e6c4c30b1cc1987e35"
   },
   "linux": {
     "file": "floppa-files-linux-x86_64",
-    "sha256": "1413282af41746096a3249a21be9d15bc5686d10193ebc6484806ee95bc8b789"
+    "sha256": "e113e5c40c184c16c18e26b0ecb5d36adc5ad213925ac1867fea69ac44328aca"
   }
 }
