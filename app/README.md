@@ -7,21 +7,25 @@ A free file manager for **Windows and Linux**, written in Rust: the same on both
 (The rest of this repository is https://floppafiles.pages.dev, file tools that run in the browser.)
 
 ## Features
-- Tabs, picture and list view, previews of pictures and videos, search below the folder as soon as you type
+- Tabs, two folders side by side, picture and list view, previews of pictures and videos, search below the folder as soon as you type
 - Copy and move with speed, time left and Stop; asks before anything is replaced
 - Trash, undo, rename in place or many at once, new folder, properties
-- Unpack zip, 7z, rar and tar (also with a password), make zip files
+- Look into zip files like into folders; unpack zip, 7z, rar and tar (also with a password), make zip files
 - Drag files into other programs and back, on Windows, X11 and Wayland; copy and paste files between programs
 - Drives with free space, opening and ejecting; pinned folders; Steam games
 - Linux: "Show in folder" of browsers and Steam (`org.freedesktop.FileManager1`)
 
-Not there yet: network addresses and phones on Linux, looking into zip files.
+- Looks for a newer version once a day (not when the system's package manager installed it)
+
+Not there yet: network addresses and phones on Linux, putting files into a zip.
 
 ## How it is built
 | File | What it does |
 |---|---|
 | `src/ops.rs` | everything that changes files: copy, move, delete, undo, zip. No window code, all of it tested |
 | `src/fsx.rs` | reading a folder, sorting, searching, sizes and dates in words |
+| `src/packed.rs` | looking into zip files and taking things out |
+| `src/update.rs` | newer versions from the website |
 | `src/plat/linux.rs`, `src/plat/windows.rs` | what differs: trash, drives, opening, previews, changes in a folder |
 | `src/plat/wl.rs` | dragging and the clipboard for files on Wayland |
 | `src/app.rs`, `src/icons.rs`, `src/thumbs.rs` | the window, its drawn icons, the previews |

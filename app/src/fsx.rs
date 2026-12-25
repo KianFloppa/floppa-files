@@ -82,6 +82,10 @@ impl Entry {
             place: String::new(),
         }
     }
+    /// Something that is not on the disk by itself (inside a zip file).
+    pub fn made_up(path: PathBuf, name: String, dir: bool, size: u64, time: i64) -> Entry {
+        Entry { low: name.to_lowercase(), kind: if dir { Kind::Folder } else { kind(&name) }, dir, size, time, path, name, ..Entry::default() }
+    }
     pub fn of(path: &Path) -> Option<Entry> {
         Some(Entry::new(path.to_path_buf(), crate::ops::name_of(path), &std::fs::symlink_metadata(path).ok()?))
     }

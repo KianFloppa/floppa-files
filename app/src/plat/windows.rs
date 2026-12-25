@@ -14,7 +14,7 @@ use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, IDataObject, CO
 use windows::Win32::System::Ioctl::{FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, IOCTL_STORAGE_EJECT_MEDIA};
 use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
 use windows::Win32::System::Threading::WaitForSingleObject;
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime, TzSpecificLocalTimeToSystemTime};
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SW_SHOWNORMAL};
@@ -69,6 +69,19 @@ pub fn local(t: i64) -> (i32, u32, u32, u32, u32) {
         }
     }
     (here.wYear as i32, here.wMonth as u32, here.wDay as u32, here.wHour as u32, here.wMinute as u32)
+}
+
+/// Local time as seconds since 1970
+pub fn from_local(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> i64 {
+    let here = SYSTEMTIME { wYear: y as u16, wMonth: mo as u16, wDay: d as u16, wHour: h as u16, wMinute: mi as u16, ..Default::default() };
+    let (mut utc, mut f) = (SYSTEMTIME::default(), FILETIME::default());
+    // SAFETY: both only write into the structs they are given
+    unsafe {
+        if TzSpecificLocalTimeToSystemTime(None, &here, &mut utc).is_err() || SystemTimeToFileTime(&utc, &mut f).is_err() {
+            return 0;
+        }
+    }
+    ((f.dwHighDateTime as i64) << 32 | f.dwLowDateTime as i64) / 10_000_000 - 11_644_473_600
 }
 
 pub fn free_space(p: &Path) -> Option<(u64, u64)> {
@@ -432,6 +445,8 @@ mod tests {
         assert!(places().len() > 2);
         assert_eq!(from_arg("file:///C:/a%20b").unwrap(), PathBuf::from("C:\\a b"));
         assert_eq!(typed("c:").unwrap(), PathBuf::from("c:\\"));
+        let (y, mo, d, h, mi) = local(1_766_000_040);
+        assert_eq!(from_local(y, mo, d, h, mi), 1_766_000_040);
         thread_start();
         let i = thumb(Path::new("C:\\Windows\\explorer.exe"), 0).expect("an icon");
         assert!(i.width() >= 32 && i.pixels().any(|p| p.0[3] > 0));

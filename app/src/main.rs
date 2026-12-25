@@ -6,9 +6,11 @@ mod app;
 mod fsx;
 mod icons;
 mod ops;
+mod packed;
 mod plat;
 mod prefs;
 mod thumbs;
+mod update;
 
 use std::path::{Path, PathBuf};
 
@@ -36,6 +38,7 @@ fn main() {
         Some("--show-in-folder-service") => return plat::show_in_folder_service(),
         _ => {}
     }
+    update::clean();
     let (place, pick) = wanted(&args);
     let p = prefs::Prefs::load();
     let mut vp = eframe::egui::ViewportBuilder::default().with_title(NAME).with_app_id("floppa-files").with_inner_size([p.width, p.height]).with_min_inner_size([640.0, 400.0]);

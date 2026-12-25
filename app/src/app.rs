@@ -27,6 +27,8 @@ const HEAD: f32 = 28.0;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Place {
     Dir(PathBuf),
+    /// a zip file, and the folder in it
+    Zip(PathBuf, PathBuf),
     Trash,
 }
 
@@ -34,12 +36,13 @@ impl Place {
     fn dir(&self) -> Option<&Path> {
         match self {
             Place::Dir(p) => Some(p),
-            Place::Trash => None,
+            _ => None,
         }
     }
     fn title(&self) -> String {
         match self {
             Place::Trash => "Trash".into(),
+            Place::Zip(z, i) => ops::name_of(if i.as_os_str().is_empty() { z } else { i }),
             Place::Dir(p) if *p == plat::home() => "Home".into(),
             Place::Dir(p) => ops::name_of(p),
         }
@@ -60,20 +63,75 @@ impl Tab {
     }
 }
 
+impl Side {
+    fn new(start: Place, pick: Vec<PathBuf>, tell: impl Fn(Msg) + Send + Sync + 'static) -> Side {
+        let id = next();
+        let watch = plat::Watch::new(move || tell(Msg::Changed(id)));
+        Side {
+            id,
+            tabs: vec![Tab::new(start)],
+            cur: 0,
+            all: vec![],
+            shown: vec![],
+            trashed: HashMap::new(),
+            error: None,
+            loading: false,
+            round: Arc::default(),
+            pick_next: pick,
+            see_picked: true,
+            cursor: None,
+            anchor: None,
+            search: String::new(),
+            searched: String::new(),
+            search_since: None,
+            searching: false,
+            find: Arc::default(),
+            typing: None,
+            focus_search: false,
+            focus_path: false,
+            rename: None,
+            watch,
+            pressed_on: None,
+            box_from: None,
+            box_before: HashSet::new(),
+            columns: 1,
+            page: 10,
+        }
+    }
+}
+
+/// A number for every reading, search and side, so that late answers find the right place, or none.
+static SIDES: AtomicU64 = AtomicU64::new(1);
+
+fn next() -> u64 {
+    SIDES.fetch_add(1, Relaxed)
+}
+
 /// From the threads that work to the window.
 enum Msg {
     Listed(u64, Result<Vec<Entry>, String>, Vec<Trashed>),
     Found(u64, Vec<Entry>, bool),
-    Changed,
+    Changed(u64),
     Drives(Vec<Drive>),
     DriveOpen(Result<PathBuf, String>, bool),
     Ask(PathBuf, PathBuf, Sender<Answer>),
     Done(u64, What, Outcome),
     Say(String),
     Password(PathBuf, bool),
+    Zip(ZipFor, Vec<PathBuf>),
+    Update(String, String),
+    Updated(Result<(), String>),
     Programs(PathBuf, Vec<Program>),
     #[cfg(target_os = "linux")]
     Drag(plat::wl::Event),
+}
+
+/// Why something is taken out of a zip file.
+enum ZipFor {
+    Open,
+    Copy,
+    Drag,
+    Beside,
 }
 
 /// What a finished job was, for undo and for what to select.
@@ -127,16 +185,11 @@ struct Held {
     outside: bool,
 }
 
-pub struct App {
-    ctx: egui::Context,
-    send: Sender<Msg>,
-    recv: Receiver<Msg>,
+/// One folder view with its tabs. There are two of them when the window is split.
+struct Side {
+    id: u64,
     tabs: Vec<Tab>,
     cur: usize,
-    prefs: Prefs,
-    saved: Prefs,
-    places: Vec<(String, PathBuf)>,
-    drives: Vec<Drive>,
     /// everything in the folder, and what of it is shown
     all: Vec<Entry>,
     shown: Vec<Entry>,
@@ -158,6 +211,31 @@ pub struct App {
     focus_search: bool,
     focus_path: bool,
     rename: Option<Rename>,
+    watch: plat::Watch,
+    pressed_on: Option<usize>,
+    box_from: Option<Pos2>,
+    box_before: HashSet<PathBuf>,
+    /// (columns, cell) of the last frame, for the arrow keys
+    columns: usize,
+    page: usize,
+}
+
+pub struct App {
+    /// the one that keys and menus belong to
+    s: Side,
+    /// the second one, when the window is split
+    other: Option<Side>,
+    /// `s` is the one on the right
+    right: bool,
+    /// where the two were drawn last
+    halves: [Rect; 2],
+    ctx: egui::Context,
+    send: Sender<Msg>,
+    recv: Receiver<Msg>,
+    prefs: Prefs,
+    saved: Prefs,
+    places: Vec<(String, PathBuf)>,
+    drives: Vec<Drive>,
     dialog: Option<Dialog>,
     waiting: Vec<Msg>,
     running: Vec<Running>,
@@ -165,12 +243,10 @@ pub struct App {
     undo: Vec<Undo>,
     cut: HashSet<PathBuf>,
     message: Option<(String, Instant)>,
+    /// a newer version: number and checksum
+    update: Option<(String, String)>,
     thumbs: Thumbs,
-    watch: plat::Watch,
     programs: Option<(PathBuf, Vec<Program>)>,
-    pressed_on: Option<usize>,
-    box_from: Option<Pos2>,
-    box_before: HashSet<PathBuf>,
     held: Option<Held>,
     /// files from another program over the window
     over: Option<Pos2>,
@@ -184,9 +260,6 @@ pub struct App {
     title: String,
     v_known: bool,
     big_font: bool,
-    /// (columns, cell) of the last frame, for the arrow keys
-    columns: usize,
-    page: usize,
     #[cfg(target_os = "linux")]
     wl: Option<plat::wl::Wayland>,
 }
@@ -248,8 +321,6 @@ impl App {
             }
         };
         let t = tell.clone();
-        let watch = plat::Watch::new(move || t(Msg::Changed));
-        let t = tell.clone();
         std::thread::spawn(move || {
             // a stick plugged in shows up within two seconds; asking costs nothing
             let mut mark = 0;
@@ -278,37 +349,27 @@ impl App {
                 plat::window(w.hwnd.get());
             }
         }
+        let first = {
+            let (send, ctx) = (std::sync::Mutex::new(send.clone()), ctx.clone());
+            move |m: Msg| {
+                let _ = send.lock().unwrap().send(m);
+                ctx.request_repaint();
+            }
+        };
         let prefs = Prefs::load();
         let mut a = App {
+            s: Side::new(start, pick, first),
+            other: None,
+            right: false,
+            halves: [Rect::NOTHING; 2],
             thumbs: Thumbs::new(&ctx),
             ctx,
             send,
             recv,
-            tabs: vec![Tab::new(start)],
-            cur: 0,
             saved: prefs.clone(),
             prefs,
             places: plat::places(),
             drives: vec![],
-            all: vec![],
-            shown: vec![],
-            trashed: HashMap::new(),
-            error: None,
-            loading: false,
-            round: Arc::default(),
-            pick_next: pick,
-            see_picked: true,
-            cursor: None,
-            anchor: None,
-            search: String::new(),
-            searched: String::new(),
-            search_since: None,
-            searching: false,
-            find: Arc::default(),
-            typing: None,
-            focus_search: false,
-            focus_path: false,
-            rename: None,
             dialog: None,
             waiting: vec![],
             running: vec![],
@@ -316,11 +377,8 @@ impl App {
             undo: vec![],
             cut: HashSet::new(),
             message: None,
-            watch,
+            update: None,
             programs: None,
-            pressed_on: None,
-            box_from: None,
-            box_before: HashSet::new(),
             held: None,
             over: None,
             target: None,
@@ -331,12 +389,20 @@ impl App {
             title: String::new(),
             v_known: false,
             big_font: false,
-            columns: 1,
-            page: 10,
             #[cfg(target_os = "linux")]
             wl,
         };
         a.load();
+        let day = fsx::now() / 86400;
+        if a.prefs.updates && a.prefs.looked != day && crate::update::own_file().is_some() {
+            a.prefs.looked = day;
+            let tell = a.teller();
+            std::thread::spawn(move || {
+                if let Some((v, sum)) = crate::update::look() {
+                    tell(Msg::Update(v, sum));
+                }
+            });
+        }
         a
     }
 
@@ -348,12 +414,48 @@ impl App {
         }
     }
 
+    /// The other half of the window becomes the active one.
+    fn cross(&mut self) {
+        if let Some(o) = &mut self.other {
+            std::mem::swap(&mut self.s, o);
+            self.right = !self.right;
+        }
+    }
+
+    /// Does something for each half; the active one stays the active one.
+    fn both(&mut self, mut f: impl FnMut(&mut App)) {
+        f(self);
+        if self.other.is_some() {
+            self.cross();
+            f(self);
+            self.cross();
+        }
+    }
+
+    /// Two folders side by side, or one again.
+    fn split(&mut self) {
+        if self.other.take().is_some() {
+            self.right = false;
+            return;
+        }
+        let place = self.place();
+        let (send, ctx) = (std::sync::Mutex::new(self.send.clone()), self.ctx.clone());
+        self.other = Some(Side::new(place, vec![], move |m| {
+            let _ = send.lock().unwrap().send(m);
+            ctx.request_repaint();
+        }));
+        // the new one is the one to choose a folder in
+        self.right = false;
+        self.cross();
+        self.load();
+    }
+
     fn say(&mut self, m: impl Into<String>) {
         self.message = Some((m.into(), Instant::now()));
     }
 
     fn tab(&self) -> &Tab {
-        &self.tabs[self.cur]
+        &self.s.tabs[self.s.cur]
     }
 
     fn place(&self) -> Place {
@@ -371,8 +473,8 @@ impl App {
             Place::Dir(p) => Place::Dir(ops::tidy(&p)),
             t => t,
         };
-        let cur = self.cur;
-        let t = &mut self.tabs[cur];
+        let cur = self.s.cur;
+        let t = &mut self.s.tabs[cur];
         if t.place != place {
             t.back.push(std::mem::replace(&mut t.place, place));
             t.fwd.clear();
@@ -381,78 +483,87 @@ impl App {
     }
 
     fn step(&mut self, forward: bool) {
-        let cur = self.cur;
-        let t = &mut self.tabs[cur];
+        let cur = self.s.cur;
+        let t = &mut self.s.tabs[cur];
         let next = if forward { t.fwd.pop() } else { t.back.pop() };
         if let Some(p) = next {
             let old = std::mem::replace(&mut t.place, p);
             let came_from = old.dir().map(Path::to_path_buf);
             if forward { t.back.push(old) } else { t.fwd.push(old) }
             self.arrive();
-            self.pick_next.extend(came_from);
+            self.s.pick_next.extend(came_from);
         }
     }
 
     fn up(&mut self) {
-        if let Some(d) = self.dir() {
+        if let Place::Zip(z, i) = self.place() {
+            let was = z.join(&i);
+            self.go(match i.parent() {
+                Some(p) => Place::Zip(z, p.to_path_buf()),
+                None => Place::Dir(z.parent().unwrap_or(Path::new("/")).to_path_buf()),
+            });
+            self.s.pick_next.push(was);
+        } else if let Some(d) = self.dir() {
             if let Some(p) = d.parent() {
                 self.go(Place::Dir(p.to_path_buf()));
-                self.pick_next.push(d);
+                self.s.pick_next.push(d);
             }
         }
     }
 
     fn arrive(&mut self) {
-        let cur = self.cur;
-        self.tabs[cur].scroll = 0.0;
-        self.tabs[cur].picked.clear();
+        let cur = self.s.cur;
+        self.s.tabs[cur].scroll = 0.0;
+        self.s.tabs[cur].picked.clear();
         self.stop_search();
-        self.typing = None;
-        self.rename = None;
-        self.pick_next.clear();
-        self.see_picked = true;
-        (self.cursor, self.anchor) = (None, None);
-        self.all.clear();
-        self.shown.clear();
+        self.s.typing = None;
+        self.s.rename = None;
+        self.s.pick_next.clear();
+        self.s.see_picked = true;
+        (self.s.cursor, self.s.anchor) = (None, None);
+        self.s.all.clear();
+        self.s.shown.clear();
         self.thumbs.clear_queue();
         self.load();
     }
 
     fn switch(&mut self, to: usize) {
-        self.cur = to;
+        self.s.cur = to;
         self.stop_search();
-        self.typing = None;
-        self.rename = None;
-        (self.cursor, self.anchor) = (None, None);
-        self.all.clear();
-        self.shown.clear();
+        self.s.typing = None;
+        self.s.rename = None;
+        (self.s.cursor, self.s.anchor) = (None, None);
+        self.s.all.clear();
+        self.s.shown.clear();
         self.load();
     }
 
     fn new_tab(&mut self, p: Place) {
-        self.tabs.insert(self.cur + 1, Tab::new(p));
-        self.switch(self.cur + 1);
+        self.s.tabs.insert(self.s.cur + 1, Tab::new(p));
+        self.switch(self.s.cur + 1);
     }
 
     fn close_tab(&mut self, i: usize) {
-        if self.tabs.len() == 1 {
+        if self.s.tabs.len() == 1 {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        self.tabs.remove(i);
-        let to = if i < self.cur { self.cur - 1 } else { self.cur.min(self.tabs.len() - 1) };
+        self.s.tabs.remove(i);
+        let to = if i < self.s.cur { self.s.cur - 1 } else { self.s.cur.min(self.s.tabs.len() - 1) };
         self.switch(to);
     }
 
     /// Reads the folder on another thread: a sleeping drive must not freeze the window.
     fn load(&mut self) {
-        let round = self.round.fetch_add(1, Relaxed) + 1;
-        self.loading = true;
+        let round = next();
+        self.s.round.store(round, Relaxed);
+        self.s.loading = true;
         let (tell, place) = (self.teller(), self.place());
-        self.watch.follow(place.dir());
+        self.s.watch.follow(place.dir());
         std::thread::spawn(move || {
             let (r, t) = match place {
                 Place::Dir(p) => (fsx::read(&p), vec![]),
+                Place::Zip(z, i) => (crate::packed::list(&z, &i), vec![]),
                 Place::Trash => {
                     let t = plat::trash_list();
                     let list = t.iter().filter_map(|t| {
@@ -471,79 +582,80 @@ impl App {
     }
 
     fn refilter(&mut self) {
-        let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(String::from).collect();
-        if words.is_empty() || self.tab().place == Place::Trash {
+        let words: Vec<String> = self.s.search.to_lowercase().split_whitespace().map(String::from).collect();
+        if words.is_empty() || self.dir().is_none() {
             let hidden = self.prefs.hidden;
-            self.shown = self.all.iter().filter(|e| (hidden || !e.hidden) && e.has(&words)).cloned().collect();
+            self.s.shown = self.s.all.iter().filter(|e| (hidden || !e.hidden) && e.has(&words)).cloned().collect();
         }
-        fsx::sort(&mut self.shown, self.prefs.sort, self.prefs.desc);
-        if !self.big_font && self.shown.iter().any(|e| needs_big_font(&e.name)) {
+        fsx::sort(&mut self.s.shown, self.prefs.sort, self.prefs.desc);
+        if !self.big_font && self.s.shown.iter().any(|e| needs_big_font(&e.name)) {
             self.big_font = true;
             fonts(&self.ctx, true);
         }
-        let here: HashSet<&PathBuf> = self.shown.iter().map(|e| &e.path).collect();
-        let cur = self.cur;
-        self.tabs[cur].picked.retain(|p| here.contains(p));
-        self.cursor = None;
+        let here: HashSet<&PathBuf> = self.s.shown.iter().map(|e| &e.path).collect();
+        let cur = self.s.cur;
+        self.s.tabs[cur].picked.retain(|p| here.contains(p));
+        self.s.cursor = None;
     }
 
     fn listed(&mut self, r: Result<Vec<Entry>, String>, trash: Vec<Trashed>) {
-        self.loading = false;
+        self.s.loading = false;
         match r {
             Ok(l) => {
-                self.error = None;
-                self.all = l;
-                self.trashed = trash.into_iter().map(|t| (t.file.clone(), t)).collect();
+                self.s.error = None;
+                self.s.all = l;
+                self.s.trashed = trash.into_iter().map(|t| (t.file.clone(), t)).collect();
             }
             Err(e) => {
-                self.all.clear();
-                self.error = Some(e);
+                self.s.all.clear();
+                self.s.error = Some(e);
             }
         }
-        if self.search.is_empty() || self.tab().place == Place::Trash {
-            self.shown.clear();
+        if self.s.search.is_empty() || self.dir().is_none() {
+            self.s.shown.clear();
             self.refilter();
         }
         self.take_picks();
     }
 
     fn take_picks(&mut self) {
-        let want = std::mem::take(&mut self.pick_next);
-        let found: HashSet<PathBuf> = self.shown.iter().filter(|e| want.contains(&e.path)).map(|e| e.path.clone()).collect();
+        let want = std::mem::take(&mut self.s.pick_next);
+        let found: HashSet<PathBuf> = self.s.shown.iter().filter(|e| want.contains(&e.path)).map(|e| e.path.clone()).collect();
         if !found.is_empty() {
-            self.cursor = self.shown.iter().position(|e| found.contains(&e.path));
-            self.anchor = self.cursor;
-            let cur = self.cur;
-            self.tabs[cur].picked = found;
-            self.see_picked = true;
+            self.s.cursor = self.s.shown.iter().position(|e| found.contains(&e.path));
+            self.s.anchor = self.s.cursor;
+            let cur = self.s.cur;
+            self.s.tabs[cur].picked = found;
+            self.s.see_picked = true;
         }
     }
 
     // ------------------------------------------------------------ searching
 
     fn stop_search(&mut self) {
-        self.find.fetch_add(1, Relaxed);
-        self.search.clear();
-        self.searched.clear();
-        self.search_since = None;
-        self.searching = false;
+        self.s.find.store(next(), Relaxed);
+        self.s.search.clear();
+        self.s.searched.clear();
+        self.s.search_since = None;
+        self.s.searching = false;
     }
 
     fn search_now(&mut self) {
-        let n = self.find.fetch_add(1, Relaxed) + 1;
-        self.searched = self.search.clone();
-        self.search_since = None;
-        let cur = self.cur;
-        self.tabs[cur].scroll = 0.0;
-        self.shown.clear();
-        let words = self.search.trim().to_string();
+        let n = next();
+        self.s.find.store(n, Relaxed);
+        self.s.searched = self.s.search.clone();
+        self.s.search_since = None;
+        let cur = self.s.cur;
+        self.s.tabs[cur].scroll = 0.0;
+        self.s.shown.clear();
+        let words = self.s.search.trim().to_string();
         let Some(dir) = self.dir().filter(|_| !words.is_empty()) else {
-            self.searching = false;
+            self.s.searching = false;
             self.refilter();
             return;
         };
-        self.searching = true;
-        let (tell, find, hidden) = (self.teller(), self.find.clone(), self.prefs.hidden);
+        self.s.searching = true;
+        let (tell, find, hidden) = (self.teller(), self.s.find.clone(), self.prefs.hidden);
         std::thread::spawn(move || {
             fsx::search(&dir, &words, hidden, &mut |l| {
                 let on = find.load(Relaxed) == n;
@@ -560,7 +672,7 @@ impl App {
 
     fn picked(&self) -> Vec<PathBuf> {
         let p = &self.tab().picked;
-        self.shown.iter().filter(|e| p.contains(&e.path)).map(|e| e.path.clone()).collect()
+        self.s.shown.iter().filter(|e| p.contains(&e.path)).map(|e| e.path.clone()).collect()
     }
 
     fn picked_entries(&self) -> Vec<Entry> {
@@ -568,15 +680,15 @@ impl App {
         if p.is_empty() {
             return vec![];
         }
-        self.shown.iter().filter(|e| p.contains(&e.path)).cloned().collect()
+        self.s.shown.iter().filter(|e| p.contains(&e.path)).cloned().collect()
     }
 
     fn pick_only(&mut self, i: usize) {
-        if let Some(e) = self.shown.get(i) {
+        if let Some(e) = self.s.shown.get(i) {
             let p = e.path.clone();
-            let cur = self.cur;
-            self.tabs[cur].picked = HashSet::from([p]);
-            (self.cursor, self.anchor) = (Some(i), Some(i));
+            let cur = self.s.cur;
+            self.s.tabs[cur].picked = HashSet::from([p]);
+            (self.s.cursor, self.s.anchor) = (Some(i), Some(i));
         }
     }
 
@@ -589,14 +701,60 @@ impl App {
             return self.open(&e.clone());
         }
         for e in list.iter().take(20) {
-            let r = if e.dir { Ok(self.tabs.push(Tab::new(Place::Dir(e.path.clone())))) } else { plat::open(&e.path) };
+            let r = if e.dir { Ok(self.s.tabs.push(Tab::new(Place::Dir(e.path.clone())))) } else { plat::open(&e.path) };
             if let Err(m) = r {
                 self.say(m);
             }
         }
     }
 
+    /// Takes the selected things out of the zip into a folder for passing things on, then goes on with them.
+    fn zip_out(&mut self, why: ZipFor) {
+        let Place::Zip(z, _) = self.place() else { return };
+        let what: Vec<PathBuf> = self.picked().iter().filter_map(|p| p.strip_prefix(&z).ok().map(Path::to_path_buf)).collect();
+        if what.is_empty() {
+            return;
+        }
+        let into = match &why {
+            ZipFor::Beside => z.parent().unwrap_or(Path::new("/")).to_path_buf(),
+            _ => {
+                let d = hand_over().join(next().to_string());
+                if let Err(e) = std::fs::create_dir_all(&d) {
+                    return self.say(ops::plain(&e));
+                }
+                d
+            }
+        };
+        if let ZipFor::Drag = why {
+            // the mouse is held right now, so this can't wait for a thread
+            match crate::packed::take(&Job::new(""), &z, &what, &into) {
+                Ok(l) => self.drag_out(l),
+                Err(e) => self.say(zip_words(&e)),
+            }
+            return;
+        }
+        self.job(format!("Unpacking from {}", ops::name_of(&z)), move |job, tell| {
+            let mut out = Outcome::default();
+            match crate::packed::take(job, &z, &what, &into) {
+                Ok(l) if matches!(why, ZipFor::Beside) => out.made = l,
+                Ok(l) => tell(Msg::Zip(why, l)),
+                Err(e) if e.is_empty() => {}
+                Err(e) => out.errors.push(zip_words(&e)),
+            }
+            Some((What::Unpack, out))
+        });
+    }
+
     fn open(&mut self, e: &Entry) {
+        if let Place::Zip(z, _) = self.place() {
+            return match e.path.strip_prefix(&z) {
+                Ok(i) if e.dir => self.go(Place::Zip(z.clone(), i.to_path_buf())),
+                _ => self.zip_out(ZipFor::Open),
+            };
+        }
+        if !e.dir && crate::packed::can(&e.name) {
+            return self.go(Place::Zip(e.path.clone(), PathBuf::new()));
+        }
         if e.dir {
             // through a link: to the real place, or "up" would lead somewhere unexpected
             self.go(Place::Dir(e.path.clone()));
@@ -650,9 +808,11 @@ impl App {
 
     fn done(&mut self, id: u64, what: What, out: Outcome) {
         self.running.retain(|r| r.id != id);
-        if self.dir().is_some_and(|d| out.made.iter().any(|m| m.parent() == Some(&d))) {
-            self.pick_next = out.made.clone();
-        }
+        self.both(|a| {
+            if a.dir().is_some_and(|d| out.made.iter().any(|m| m.parent() == Some(&d))) {
+                a.s.pick_next = out.made.clone();
+            }
+        });
         let undo = match what {
             _ if out.mixed => None,
             What::Transfer(true) => Some(Undo::Moved(out.moved.clone())).filter(|_| !out.moved.is_empty()),
@@ -665,7 +825,7 @@ impl App {
             [one] => self.say(one.clone()),
             [one, ..] => self.say(format!("{} things didn't work. {one}", out.errors.len())),
         }
-        self.load();
+        self.both(|a| a.load());
         let tell = self.teller();
         std::thread::spawn(move || tell(Msg::Drives(plat::drives())));
     }
@@ -677,6 +837,9 @@ impl App {
         }
         if self.tab().place == Place::Trash {
             return self.ask_delete();
+        }
+        if self.dir().is_none() {
+            return self.say("Files inside a zip can't be deleted one by one");
         }
         match plat::trash(&list) {
             Ok(()) => {
@@ -693,6 +856,9 @@ impl App {
     }
 
     fn ask_delete(&mut self) {
+        if let Place::Zip(..) = self.place() {
+            return;
+        }
         let l = self.picked();
         if !l.is_empty() {
             self.dialog = Some(Dialog::Delete(l, String::new()));
@@ -700,13 +866,13 @@ impl App {
     }
 
     fn delete(&mut self, list: Vec<PathBuf>) {
-        let t: Vec<Trashed> = list.iter().filter_map(|p| self.trashed.get(p).cloned()).collect();
+        let t: Vec<Trashed> = list.iter().filter_map(|p| self.s.trashed.get(p).cloned()).collect();
         let title = format!("Deleting {} item{}", list.len(), if list.len() == 1 { "" } else { "s" });
         self.job(title, move |job, _| Some((What::Delete, if t.is_empty() { ops::delete(job, &list) } else { plat::trash_delete(&t, job) })));
     }
 
     fn restore(&mut self) {
-        let t: Vec<Trashed> = self.picked().iter().filter_map(|p| self.trashed.get(p).cloned()).collect();
+        let t: Vec<Trashed> = self.picked().iter().filter_map(|p| self.s.trashed.get(p).cloned()).collect();
         match plat::restore(&t) {
             Ok(()) => self.say(if t.len() == 1 { format!("Back in {}", Place::Dir(t[0].from.parent().unwrap_or(Path::new("/")).into()).title()) } else { format!("{} items are back", t.len()) }),
             Err(e) => self.say(e),
@@ -718,7 +884,7 @@ impl App {
         let Some(u) = self.undo.pop() else { return self.say("Nothing to undo") };
         let r = ops::undo(&u);
         if let Undo::Moved(l) = &u {
-            self.pick_next = l.iter().map(|m| m.0.clone()).collect();
+            self.s.pick_next = l.iter().map(|m| m.0.clone()).collect();
         }
         self.say(r.unwrap_or_else(|e| format!("Couldn't undo: {e}")));
         self.load();
@@ -755,14 +921,14 @@ impl App {
     }
 
     fn start_rename(&mut self) {
-        if self.tab().place == Place::Trash {
+        if self.dir().is_none() {
             return;
         }
         match &self.picked()[..] {
             [] => {}
             [p] => {
-                self.rename = Some(Rename { text: ops::name_of(p), path: p.clone(), fresh: true });
-                self.see_picked = true;
+                self.s.rename = Some(Rename { text: ops::name_of(p), path: p.clone(), fresh: true });
+                self.s.see_picked = true;
             }
             list => {
                 let first = ops::name_of(&list[0]);
@@ -783,8 +949,8 @@ impl App {
         match ops::rename_new(&r.path, &to) {
             Ok(()) => {
                 self.undo.push(Undo::Moved(vec![(r.path, to.clone())]));
-                self.pick_next = vec![to];
-                if self.search.is_empty() { self.load() } else { self.search_now() }
+                self.s.pick_next = vec![to];
+                if self.s.search.is_empty() { self.load() } else { self.search_now() }
             }
             Err(e) => self.say(ops::plain(&e)),
         }
@@ -801,7 +967,7 @@ impl App {
             Ok(()) => {
                 self.undo.push(Undo::Made(vec![p.clone()]));
                 self.stop_search();
-                self.pick_next = vec![p];
+                self.s.pick_next = vec![p];
                 self.load();
             }
             Err(e) => self.say(ops::plain(&e)),
@@ -812,16 +978,24 @@ impl App {
 
     fn copy(&mut self, cut: bool) {
         let l = self.picked();
+        if let Place::Zip(..) = self.place() {
+            return self.zip_out(ZipFor::Copy);
+        }
         if l.is_empty() || self.tab().place == Place::Trash {
             return;
         }
         self.cut = if cut { l.iter().cloned().collect() } else { HashSet::new() };
+        self.offer(&l, cut);
+    }
+
+    /// Puts files on the clipboard.
+    fn offer(&mut self, l: &[PathBuf], cut: bool) {
         #[cfg(target_os = "linux")]
         if let Some(w) = &self.wl {
-            w.copy(&l, cut);
+            w.copy(l, cut);
             return self.say(count(l.len(), if cut { "cut, ready to paste" } else { "copied, ready to paste" }));
         }
-        let r = arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&l).map(|_| c));
+        let r = arboard::Clipboard::new().and_then(|mut c| c.set().file_list(l).map(|_| c));
         match r.map(|c| self.clip = Some(c)) {
             Ok(()) => self.say(count(l.len(), if cut { "cut, ready to paste" } else { "copied, ready to paste" })),
             Err(e) => self.say(format!("Couldn't copy: {e}")),
@@ -860,7 +1034,7 @@ impl App {
         match i.save(&p) {
             Ok(()) => {
                 self.undo.push(Undo::Made(vec![p.clone()]));
-                self.pick_next = vec![p];
+                self.s.pick_next = vec![p];
                 self.load();
             }
             Err(e) => self.say(format!("Couldn't save the picture: {e}")),
@@ -905,9 +1079,9 @@ impl App {
         }
         let moving = moving.unwrap_or_else(|| self.moves(&files, &to));
         if to == trash_mark() {
-            let cur = self.cur;
-            if files.iter().all(|f| self.shown.iter().any(|e| e.path == *f)) {
-                self.tabs[cur].picked = files.into_iter().collect();
+            let cur = self.s.cur;
+            if files.iter().all(|f| self.s.shown.iter().any(|e| e.path == *f)) {
+                self.s.tabs[cur].picked = files.into_iter().collect();
                 self.trash();
             }
             return;
@@ -944,24 +1118,37 @@ impl App {
 
     fn heard(&mut self, m: Msg) {
         match m {
-            Msg::Listed(n, r, t) if n == self.round.load(Relaxed) => self.listed(r, t),
-            Msg::Listed(..) => {}
-            Msg::Found(n, l, end) if n == self.find.load(Relaxed) => {
-                self.shown.extend(l);
-                self.searching = !end;
-                let picked = std::mem::take(&mut self.pick_next);
-                self.refilter();
-                self.pick_next = picked;
-                if end {
-                    self.take_picks();
-                }
+            Msg::Listed(n, r, t) => {
+                let mut got = Some((r, t));
+                self.both(|a| {
+                    if a.s.round.load(Relaxed) == n {
+                        if let Some((r, t)) = got.take() {
+                            a.listed(r, t);
+                        }
+                    }
+                });
             }
-            Msg::Found(..) => {}
-            Msg::Changed => {
-                if self.search.is_empty() {
-                    self.load();
-                }
+            Msg::Found(n, l, end) => {
+                let mut got = Some(l);
+                self.both(|a| {
+                    if a.s.find.load(Relaxed) != n {
+                        return;
+                    }
+                    a.s.shown.extend(got.take().into_iter().flatten());
+                    a.s.searching = !end;
+                    let picked = std::mem::take(&mut a.s.pick_next);
+                    a.refilter();
+                    a.s.pick_next = picked;
+                    if end {
+                        a.take_picks();
+                    }
+                });
             }
+            Msg::Changed(id) => self.both(|a| {
+                if a.s.id == id && a.s.search.is_empty() {
+                    a.load();
+                }
+            }),
             Msg::Drives(d) => self.drives = d,
             Msg::DriveOpen(Ok(p), tab) => {
                 if tab { self.new_tab(Place::Dir(p)) } else { self.go(Place::Dir(p)) }
@@ -975,6 +1162,21 @@ impl App {
                 _ => {
                     let _ = reply.send(Answer::Skip);
                 }
+            },
+            Msg::Zip(ZipFor::Copy, l) => self.offer(&l, false),
+            Msg::Zip(_, l) => {
+                for p in l.iter().take(20) {
+                    // a program from a zip needs the files next to it, so that one is unpacked first
+                    let r = if fsx::kind(&ops::name_of(p)) == Kind::Program { Err("Unpack the zip first to start a program in it".into()) } else { plat::open(p) };
+                    if let Err(e) = r {
+                        self.say(e);
+                    }
+                }
+            }
+            Msg::Update(v, sum) => self.update = Some((v, sum)),
+            Msg::Updated(r) => match r {
+                Ok(()) => self.say("Updated. The new version runs from the next start on."),
+                Err(e) => self.say(e),
             },
             Msg::Password(file, wrong) => self.dialog = Some(Dialog::Password { file, text: String::new(), wrong }),
             #[cfg(target_os = "linux")]
@@ -1012,7 +1214,7 @@ impl App {
 
     fn keys(&mut self, ctx: &egui::Context) {
         let silent = self.silent_paste(ctx);
-        if self.dialog.is_some() || self.rename.is_some() {
+        if self.dialog.is_some() || self.s.rename.is_some() {
             return;
         }
         let ctrl = Modifiers::COMMAND;
@@ -1021,7 +1223,7 @@ impl App {
             self.new_tab(self.place());
         }
         if hit(ctrl, Key::W) {
-            self.close_tab(self.cur);
+            self.close_tab(self.s.cur);
         }
         // the longer one first: Ctrl+N also fits Ctrl+Shift+N
         if hit(ctrl | Modifiers::SHIFT, Key::N) {
@@ -1031,13 +1233,13 @@ impl App {
             self.new_window();
         }
         if hit(ctrl, Key::F) {
-            self.focus_search = true;
+            self.s.focus_search = true;
         }
         if hit(ctrl, Key::L) {
             self.edit_path();
         }
         if hit(Modifiers::CTRL, Key::Tab) {
-            self.switch((self.cur + 1) % self.tabs.len());
+            self.switch((self.s.cur + 1) % self.s.tabs.len());
         }
         if hit(Modifiers::ALT, Key::ArrowLeft) || ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1)) {
             self.step(false);
@@ -1048,6 +1250,12 @@ impl App {
         if hit(Modifiers::ALT, Key::ArrowUp) {
             self.up();
         }
+        if hit(Modifiers::NONE, Key::F3) {
+            self.split();
+        }
+        if self.other.is_some() && !ctx.egui_wants_keyboard_input() && hit(Modifiers::NONE, Key::Tab) {
+            self.cross();
+        }
         if hit(Modifiers::NONE, Key::F5) {
             self.load();
         }
@@ -1056,12 +1264,12 @@ impl App {
         }
         if hit(ctrl, Key::H) {
             self.prefs.hidden = !self.prefs.hidden;
-            self.refilter();
+            self.both(|a| a.refilter());
         }
         if hit(ctrl, Key::A) {
-            let all = self.shown.iter().map(|e| e.path.clone()).collect();
-            let cur = self.cur;
-            self.tabs[cur].picked = all;
+            let all = self.s.shown.iter().map(|e| e.path.clone()).collect();
+            let cur = self.s.cur;
+            self.s.tabs[cur].picked = all;
         }
         if hit(ctrl, Key::Z) {
             self.undo();
@@ -1096,24 +1304,24 @@ impl App {
             self.up();
         }
         if hit(Modifiers::NONE, Key::Escape) {
-            if !self.search.is_empty() {
+            if !self.s.search.is_empty() {
                 self.stop_search();
                 self.refilter();
             } else {
-                let cur = self.cur;
-                self.tabs[cur].picked.clear();
+                let cur = self.s.cur;
+                self.s.tabs[cur].picked.clear();
                 self.cut.clear();
             }
         }
-        let cols = if self.prefs.grid { self.columns as isize } else { 1 };
-        let page = self.page as isize * cols;
-        let far = self.shown.len() as isize;
+        let cols = if self.prefs.grid { self.s.columns as isize } else { 1 };
+        let page = self.s.page as isize * cols;
+        let far = self.s.shown.len() as isize;
         let moves = [(Key::ArrowDown, cols), (Key::ArrowUp, -cols), (Key::PageDown, page), (Key::PageUp, -page), (Key::Home, -far), (Key::End, far)];
         for (k, by) in moves.into_iter().chain(self.prefs.grid.then_some([(Key::ArrowRight, 1), (Key::ArrowLeft, -1)]).into_iter().flatten()) {
             let shift = hit(Modifiers::SHIFT, k);
             if (shift || hit(Modifiers::NONE, k)) && far > 0 {
-                let to = self.cursor.map_or(0, |c| (c as isize + by).clamp(0, far - 1) as usize);
-                self.see_picked = true;
+                let to = self.s.cursor.map_or(if k == Key::End { far as usize - 1 } else { 0 }, |c| (c as isize + by).clamp(0, far - 1) as usize);
+                self.s.see_picked = true;
                 if shift {
                     self.pick_range(to, false);
                 } else {
@@ -1142,23 +1350,23 @@ impl App {
             self.paste();
         }
         if !typed.is_empty() {
-            self.search += &typed;
-            self.focus_search = true;
-            self.search_since = Some(Instant::now());
+            self.s.search += &typed;
+            self.s.focus_search = true;
+            self.s.search_since = Some(Instant::now());
         }
     }
 
     fn pick_range(&mut self, to: usize, add: bool) {
-        let from = self.anchor.unwrap_or(to).min(self.shown.len().saturating_sub(1));
-        let range: HashSet<PathBuf> = self.shown[from.min(to)..=from.max(to)].iter().map(|e| e.path.clone()).collect();
-        let cur = self.cur;
+        let from = self.s.anchor.unwrap_or(to).min(self.s.shown.len().saturating_sub(1));
+        let range: HashSet<PathBuf> = self.s.shown[from.min(to)..=from.max(to)].iter().map(|e| e.path.clone()).collect();
+        let cur = self.s.cur;
         if add {
-            self.tabs[cur].picked.extend(range);
+            self.s.tabs[cur].picked.extend(range);
         } else {
-            self.tabs[cur].picked = range;
+            self.s.tabs[cur].picked = range;
         }
-        self.anchor = Some(from);
-        self.cursor = Some(to);
+        self.s.anchor = Some(from);
+        self.s.cursor = Some(to);
     }
 
     fn new_window(&mut self) {
@@ -1176,8 +1384,8 @@ impl App {
     }
 
     fn edit_path(&mut self) {
-        self.typing = Some(self.dir().map_or_else(String::new, |d| d.to_string_lossy().into_owned()));
-        self.focus_path = true;
+        self.s.typing = Some(self.dir().map_or_else(String::new, |d| d.to_string_lossy().into_owned()));
+        self.s.focus_path = true;
     }
 
     fn typed_path(&mut self, t: &str) {
@@ -1197,7 +1405,7 @@ impl App {
         } else if p.exists() {
             let dir = p.parent().unwrap_or(Path::new("/")).to_path_buf();
             self.go(Place::Dir(dir));
-            self.pick_next.push(p);
+            self.s.pick_next.push(p);
         } else {
             self.say(format!("There is no \"{t}\""));
         }
@@ -1205,6 +1413,9 @@ impl App {
 
     fn info(&mut self) {
         let list = self.picked_entries();
+        if self.dir().is_none() {
+            return;
+        }
         let e = match list.first().cloned().or_else(|| self.dir().and_then(|d| Entry::of(&d))) {
             Some(e) => e,
             None => return,
@@ -1239,14 +1450,16 @@ impl App {
     fn eject(&mut self, d: Drive) {
         // the window must not be the program that keeps it busy
         if let Some(at) = &d.at {
-            for i in 0..self.tabs.len() {
-                if self.tabs[i].place.dir().is_some_and(|p| p.starts_with(at)) {
-                    self.tabs[i].place = Place::Dir(plat::home());
-                    if i == self.cur {
-                        self.arrive();
+            self.both(|a| {
+                for i in 0..a.s.tabs.len() {
+                    if a.s.tabs[i].place.dir().is_some_and(|p| p.starts_with(at)) {
+                        a.s.tabs[i].place = Place::Dir(plat::home());
+                        if i == a.s.cur {
+                            a.arrive();
+                        }
                     }
                 }
-            }
+            });
         }
         self.say(format!("Finishing {}, don't unplug it yet...", d.name));
         let tell = self.teller();
@@ -1315,6 +1528,21 @@ impl App {
                     self.dialog = Some(Dialog::EmptyTrash);
                 }
             });
+            if let Some((v, sum)) = self.update.clone() {
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    if ui.button(RichText::new(format!("Update to {v}")).color(ACCENT)).clicked() {
+                        self.update = None;
+                        self.say("Downloading the new version...");
+                        let tell = self.teller();
+                        std::thread::spawn(move || {
+                            let r = crate::update::own_file().ok_or("The system updates this program".to_string()).and_then(|p| crate::update::put_in(&p, &sum));
+                            tell(Msg::Updated(r));
+                        });
+                    }
+                });
+            }
             ui.add_space(8.0);
         });
     }
@@ -1372,17 +1600,17 @@ impl App {
         let (mut go, mut close) = (None, None);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let w = ((ui.available_width() - 40.0) / self.tabs.len() as f32 - 4.0).clamp(60.0, 200.0);
-            for i in 0..self.tabs.len() {
-                let on = i == self.cur;
+            let w = ((ui.available_width() - 40.0) / self.s.tabs.len() as f32 - 4.0).clamp(60.0, 200.0);
+            for i in 0..self.s.tabs.len() {
+                let on = i == self.s.cur;
                 let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
-                let p = self.tabs[i].place.dir().map(Path::to_path_buf);
+                let p = self.s.tabs[i].place.dir().map(Path::to_path_buf);
                 let target = p.is_some_and(|p| self.drop_target(r, &p));
                 ui.painter().rect_filled(r, 6.0, if on { HOVER } else if resp.hovered() || target { RAIL } else { BG });
                 if on {
                     ui.painter().rect_filled(Rect::from_min_max(pos2(r.left() + 8.0, r.bottom() - 2.0), pos2(r.right() - 8.0, r.bottom())), 1.0, ACCENT);
                 }
-                line_text(ui, pos2(r.left() + 10.0, r.center().y), w - 36.0, &self.tabs[i].place.title(), 13.0, if on { TEXT } else { DIM });
+                line_text(ui, pos2(r.left() + 10.0, r.center().y), w - 36.0, &self.s.tabs[i].place.title(), 13.0, if on { TEXT } else { DIM });
                 let x = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), vec2(20.0, 20.0));
                 let xr = ui.interact(x, ui.scope_id().with(("x", i)), Sense::click());
                 if xr.hovered() {
@@ -1397,8 +1625,8 @@ impl App {
             }
             if tool(ui, Glyph::Plus, true, false, "New tab (Ctrl+T)").clicked() {
                 let p = self.place();
-                self.tabs.push(Tab::new(p));
-                go = Some(self.tabs.len() - 1);
+                self.s.tabs.push(Tab::new(p));
+                go = Some(self.s.tabs.len() - 1);
             }
         });
         if let Some(i) = close {
@@ -1410,10 +1638,11 @@ impl App {
     }
 
     fn bar(&mut self, ui: &mut Ui) {
+        let narrow = ui.available_width() < 560.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let t = self.tab();
-            let (b, f, u) = (!t.back.is_empty(), !t.fwd.is_empty(), t.place.dir().is_some_and(|d| d.parent().is_some()));
+            let (b, f, u) = (!t.back.is_empty(), !t.fwd.is_empty(), t.place.dir().map_or(t.place != Place::Trash, |d| d.parent().is_some()));
             if tool(ui, Glyph::Back, b, false, "Back (Alt+Left)").clicked() {
                 self.step(false);
             }
@@ -1426,28 +1655,31 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let more = tool(ui, Glyph::More, true, false, "More");
                 egui::Popup::menu(&more).show(|ui| self.more_menu(ui));
-                if tool(ui, Glyph::List, true, !self.prefs.grid, "List (Ctrl+2)").clicked() {
-                    self.prefs.grid = false;
-                }
-                if tool(ui, Glyph::Grid, true, self.prefs.grid, "Pictures (Ctrl+1)").clicked() {
-                    self.prefs.grid = true;
-                }
-                if tool(ui, Glyph::NewFolder, self.dir().is_some(), false, "New folder (Ctrl+Shift+N)").clicked() {
-                    self.new_folder();
+                // with two folders the path needs the room; the menu has these as well
+                if !narrow {
+                    if tool(ui, Glyph::List, true, !self.prefs.grid, "List (Ctrl+2)").clicked() {
+                        self.prefs.grid = false;
+                    }
+                    if tool(ui, Glyph::Grid, true, self.prefs.grid, "Pictures (Ctrl+1)").clicked() {
+                        self.prefs.grid = true;
+                    }
+                    if tool(ui, Glyph::NewFolder, self.dir().is_some(), false, "New folder (Ctrl+Shift+N)").clicked() {
+                        self.new_folder();
+                    }
                 }
                 ui.add_space(4.0);
                 let hint = "Search here and below";
-                let e = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(hint).desired_width((ui.available_width() - 200.0).clamp(90.0, 200.0)).margin(egui::Margin::symmetric(10, 7)));
-                if std::mem::take(&mut self.focus_search) {
+                let e = ui.add(egui::TextEdit::singleline(&mut self.s.search).hint_text(hint).desired_width((ui.available_width() - 200.0).clamp(100.0, if narrow { 130.0 } else { 200.0 })).margin(egui::Margin::symmetric(10, 7)));
+                if std::mem::take(&mut self.s.focus_search) {
                     e.request_focus();
                     // typing goes on after what is there
                     if let Some(mut s) = egui::TextEdit::load_state(ui.ctx(), e.id) {
-                        s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.search.chars().count()))));
+                        s.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.s.search.chars().count()))));
                         s.store(ui.ctx(), e.id);
                     }
                 }
                 if e.changed() {
-                    self.search_since = Some(Instant::now());
+                    self.s.search_since = Some(Instant::now());
                 }
                 if e.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown)) || e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     e.surrender_focus();
@@ -1462,13 +1694,13 @@ impl App {
                 self.path(ui, r, resp);
             });
         });
-        if let Some(t) = self.search_since {
+        if let Some(t) = self.s.search_since {
             // a moment after the last letter
             if t.elapsed() > Duration::from_millis(180) {
-                if self.search != self.searched {
+                if self.s.search != self.s.searched {
                     self.search_now();
                 }
-                self.search_since = None;
+                self.s.search_since = None;
             } else {
                 ui.ctx().request_repaint_after(Duration::from_millis(60));
             }
@@ -1477,9 +1709,9 @@ impl App {
 
     /// Where we are, each part a button; a click next to them makes it text.
     fn path(&mut self, ui: &mut Ui, r: Rect, resp: egui::Response) {
-        if let Some(mut t) = self.typing.take() {
+        if let Some(mut t) = self.s.typing.take() {
             let e = ui.put(r, egui::TextEdit::singleline(&mut t).margin(egui::Margin::symmetric(10, 7)));
-            if std::mem::take(&mut self.focus_path) {
+            if std::mem::take(&mut self.s.focus_path) {
                 e.request_focus();
                 if let Some(mut s) = egui::TextEdit::load_state(ui.ctx(), e.id) {
                     s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(t.chars().count()))));
@@ -1491,7 +1723,7 @@ impl App {
                     self.typed_path(&t);
                 }
             } else {
-                self.typing = Some(t);
+                self.s.typing = Some(t);
             }
             return;
         }
@@ -1509,7 +1741,11 @@ impl App {
                 p = x.parent();
             }
         } else {
-            line_text(ui, pos2(r.left() + 12.0, r.center().y), r.width(), "Trash", 14.0, TEXT);
+            let t = match self.place() {
+                Place::Zip(z, i) => [vec![ops::name_of(&z)], i.iter().map(|p| p.to_string_lossy().into_owned()).collect()].concat().join("  >  "),
+                p => p.title(),
+            };
+            line_text(ui, pos2(r.left() + 12.0, r.center().y), r.width() - 20.0, &t, 14.0, TEXT);
         }
         // from the right, so that where we are is always there
         let font = FontId::proportional(14.0);
@@ -1553,11 +1789,21 @@ impl App {
     }
 
     fn more_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(210.0);
+        ui.set_min_width(230.0);
+        if item(ui, "New folder", "Ctrl+Shift+N") {
+            self.new_folder();
+        }
+        if item(ui, if self.prefs.grid { "Show as a list" } else { "Show as pictures" }, if self.prefs.grid { "Ctrl+2" } else { "Ctrl+1" }) {
+            self.prefs.grid = !self.prefs.grid;
+        }
+        if item(ui, if self.other.is_some() { "One folder again" } else { "Two folders side by side" }, "F3") {
+            self.split();
+        }
+        ui.separator();
         self.sort_menu(ui);
         ui.separator();
         if ui.checkbox(&mut self.prefs.hidden, "Show hidden files (Ctrl+H)").changed() {
-            self.refilter();
+            self.both(|a| a.refilter());
         }
         if self.prefs.grid {
             ui.horizontal(|ui| {
@@ -1573,6 +1819,9 @@ impl App {
             self.new_window();
         }
         ui.separator();
+        if crate::update::own_file().is_some() {
+            ui.checkbox(&mut self.prefs.updates, "Look for updates once a day");
+        }
         ui.label(RichText::new(format!("Floppa Files {}\nMade by KianFloppa", crate::VERSION)).small().color(DIM));
     }
 
@@ -1597,8 +1846,11 @@ impl App {
             // newest and biggest first is what one looks for
             self.prefs.desc = matches!(s, Sort::Date | Sort::Size);
         }
-        fsx::sort(&mut self.shown, self.prefs.sort, self.prefs.desc);
-        self.cursor = None;
+        let (by, desc) = (self.prefs.sort, self.prefs.desc);
+        self.both(|a| {
+            fsx::sort(&mut a.s.shown, by, desc);
+            a.s.cursor = None;
+        });
     }
 
     // ------------------------------------------------------------ the folder
@@ -1613,13 +1865,13 @@ impl App {
         let width = area.width() - 10.0;
         let (cols, cell) = if grid {
             let cols = ((width / (zoom + 34.0)) as usize).max(1);
-            (cols, vec2(width / cols as f32, zoom + if self.search.is_empty() { 50.0 } else { 62.0 }))
+            (cols, vec2(width / cols as f32, zoom + if self.s.search.is_empty() { 50.0 } else { 62.0 }))
         } else {
             (1, vec2(width, ROW))
         };
-        self.columns = cols;
-        self.page = ((area.height() / cell.y) as usize).max(1);
-        let rows = self.shown.len().div_ceil(cols);
+        self.s.columns = cols;
+        self.s.page = ((area.height() / cell.y) as usize).max(1);
+        let rows = self.s.shown.len().div_ceil(cols);
         let height = (rows as f32 * cell.y + 24.0).max(area.height());
         // Ctrl and the wheel: bigger and smaller
         let inside = ui.rect_contains_pointer(area);
@@ -1627,12 +1879,12 @@ impl App {
         if grid && wheel != 1.0 {
             self.prefs.zoom = (zoom * wheel).clamp(48.0, 256.0);
         }
-        let cur = self.cur;
+        let cur = self.s.cur;
         let mut scroll = egui::ScrollArea::vertical().id_salt(("folder", cur)).auto_shrink(false).animated(false).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() });
-        if self.see_picked && !self.shown.is_empty() {
-            self.see_picked = false;
-            let mut at = self.tabs[cur].scroll;
-            if let Some(c) = self.cursor {
+        if self.s.see_picked && !self.s.shown.is_empty() {
+            self.s.see_picked = false;
+            let mut at = self.s.tabs[cur].scroll;
+            if let Some(c) = self.s.cursor {
                 let top = (c / cols) as f32 * cell.y;
                 at = at.min(top).max(top + cell.y - area.height() + 8.0);
             }
@@ -1645,7 +1897,7 @@ impl App {
             let clip = ui.clip_rect();
             let resp = ui.interact(clip, ui.scope_id().with("files"), Sense::click_and_drag());
             let rect_of = |i: usize| Rect::from_min_size(origin + vec2((i % cols) as f32 * cell.x, (i / cols) as f32 * cell.y), cell);
-            let len = self.shown.len();
+            let len = self.s.shown.len();
             let at = |p: Pos2| {
                 let v = p - origin;
                 if v.x < 0.0 || v.y < 0.0 || v.x >= cell.x * cols as f32 {
@@ -1659,16 +1911,16 @@ impl App {
             self.mouse(ui, &resp, &at, &rect_of, origin);
 
             // painting: only what is on screen (the click may just have opened another folder)
-            let len = self.shown.len();
+            let len = self.s.shown.len();
             let first = (view.top() / cell.y).floor().max(0.0) as usize * cols;
             let last = (((view.bottom() / cell.y).ceil().max(0.0) as usize + 1) * cols).min(len);
-            let hover = if self.dialog.is_none() && self.box_from.is_none() && self.held.is_none() && resp.hovered() { ui.input(|i| i.pointer.hover_pos()).and_then(at).filter(|i| *i < len) } else { None };
+            let hover = if self.dialog.is_none() && self.s.box_from.is_none() && self.held.is_none() && resp.hovered() { ui.input(|i| i.pointer.hover_pos()).and_then(at).filter(|i| *i < len) } else { None };
             // thumbnails are asked for from the bottom, because the last asked is made first
             for i in (first..last).rev() {
                 let r = rect_of(i);
                 self.one(ui, i, r, hover == Some(i), grid, zoom);
             }
-            if let Some(from) = self.box_from {
+            if let Some(from) = self.s.box_from {
                 if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
                     let b = Rect::from_two_pos(origin + from.to_vec2(), p).intersect(clip);
                     ui.painter().rect(b, 2.0, Color32::from_rgba_unmultiplied(0xE0, 0x6C, 0x4C, 30), Stroke::new(1.0, ACCENT), StrokeKind::Inside);
@@ -1678,20 +1930,20 @@ impl App {
                 resp.context_menu(|ui| self.menu(ui));
             }
         });
-        self.tabs[cur].scroll = out.state.clamped_offset().y;
+        self.s.tabs[cur].scroll = out.state.clamped_offset().y;
         // dropped anywhere that is not a folder: into this folder
         if let Some(d) = self.dir() {
             if self.target.is_none() && self.drop_target(area, &d) {
                 ui.painter().rect_stroke(area.shrink(2.0), 6.0, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
             }
         }
-        if self.shown.is_empty() {
-            let text = match (&self.error, self.loading || self.searching) {
+        if self.s.shown.is_empty() {
+            let text = match (&self.s.error, self.s.loading || self.s.searching) {
                 (Some(e), _) => format!("This folder can't be opened: {e}"),
                 (_, true) => String::new(),
-                _ if !self.search.is_empty() => "Nothing found".into(),
+                _ if !self.s.search.is_empty() => "Nothing found".into(),
                 _ if self.tab().place == Place::Trash => "The trash is empty".into(),
-                _ if self.all.iter().any(|e| e.hidden) => "Only hidden files here".into(),
+                _ if self.s.all.iter().any(|e| e.hidden) => "Only hidden files here".into(),
                 _ => "This folder is empty".into(),
             };
             ui.painter().text(area.center(), Align2::CENTER_CENTER, text, FontId::proportional(15.0), DIM);
@@ -1700,7 +1952,7 @@ impl App {
 
     fn mouse(&mut self, ui: &mut Ui, resp: &egui::Response, at: &dyn Fn(Pos2) -> Option<usize>, rect_of: &dyn Fn(usize) -> Rect, origin: Pos2) {
         let (m, pressed, pos) = ui.input(|i| (i.modifiers, i.pointer.primary_pressed(), i.pointer.latest_pos()));
-        let cur = self.cur;
+        let cur = self.s.cur;
         if self.dialog.is_some() {
             return;
         }
@@ -1708,14 +1960,14 @@ impl App {
         if pressed && resp.contains_pointer() {
             // where it was pressed, not where a fast hand is by now
             let on = ui.input(|i| i.pointer.press_origin()).map_or(on, at);
-            if let Some(r) = self.rename.take() {
+            if let Some(r) = self.s.rename.take() {
                 self.finish_rename(r);
             }
             ui.memory_mut(|m| m.stop_text_input());
-            self.pressed_on = on;
+            self.s.pressed_on = on;
             // pressing one of several selected keeps them, so they can be dragged together
             if let Some(i) = on {
-                if !m.command && !m.shift && !self.tabs[cur].picked.contains(&self.shown[i].path) {
+                if !m.command && !m.shift && !self.s.tabs[cur].picked.contains(&self.s.shown[i].path) {
                     self.pick_only(i);
                 }
             }
@@ -1724,15 +1976,15 @@ impl App {
             match on {
                 Some(i) if m.shift => self.pick_range(i, m.command),
                 Some(i) if m.command => {
-                    let p = self.shown[i].path.clone();
-                    let picked = &mut self.tabs[cur].picked;
+                    let p = self.s.shown[i].path.clone();
+                    let picked = &mut self.s.tabs[cur].picked;
                     if !picked.remove(&p) {
                         picked.insert(p);
                     }
-                    (self.cursor, self.anchor) = (Some(i), Some(i));
+                    (self.s.cursor, self.s.anchor) = (Some(i), Some(i));
                 }
                 Some(i) => self.pick_only(i),
-                None if !m.command && !m.shift => self.tabs[cur].picked.clear(),
+                None if !m.command && !m.shift => self.s.tabs[cur].picked.clear(),
                 None => {}
             }
         }
@@ -1740,14 +1992,14 @@ impl App {
             self.open_picked();
         }
         if resp.middle_clicked() {
-            if let Some(e) = on.map(|i| self.shown[i].clone()).filter(|e| e.dir) {
-                self.tabs.push(Tab::new(Place::Dir(e.path)));
+            if let Some(e) = on.map(|i| self.s.shown[i].clone()).filter(|e| e.dir) {
+                self.s.tabs.push(Tab::new(Place::Dir(e.path)));
             }
         }
         if resp.secondary_clicked() {
             match on {
-                Some(i) if !self.tabs[cur].picked.contains(&self.shown[i].path) => self.pick_only(i),
-                None => self.tabs[cur].picked.clear(),
+                Some(i) if !self.s.tabs[cur].picked.contains(&self.s.shown[i].path) => self.pick_only(i),
+                None => self.s.tabs[cur].picked.clear(),
                 _ => {}
             }
             self.programs = None;
@@ -1760,23 +2012,25 @@ impl App {
             }
         }
         if resp.drag_started_by(egui::PointerButton::Primary) {
-            if self.pressed_on.is_some() {
+            if self.s.pressed_on.is_some() {
                 let l = self.picked();
-                if !l.is_empty() && self.tab().place != Place::Trash {
+                if let Place::Zip(..) = self.place() {
+                    self.zip_out(ZipFor::Drag);
+                } else if !l.is_empty() && self.tab().place != Place::Trash {
                     self.drag_out(l);
                 }
             } else if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
-                self.box_from = Some(p - origin.to_vec2());
-                self.box_before = if m.command || m.shift { self.tabs[cur].picked.clone() } else { HashSet::new() };
+                self.s.box_from = Some(p - origin.to_vec2());
+                self.s.box_before = if m.command || m.shift { self.s.tabs[cur].picked.clone() } else { HashSet::new() };
             }
         }
-        if let (Some(from), Some(p)) = (self.box_from, pos) {
+        if let (Some(from), Some(p)) = (self.s.box_from, pos) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let b = Rect::from_two_pos(origin + from.to_vec2(), p);
                 let inner = if self.prefs.grid { vec2(12.0, 6.0) } else { Vec2::ZERO };
-                let mut picked = self.box_before.clone();
-                picked.extend((0..self.shown.len()).filter(|i| rect_of(*i).shrink2(inner).intersects(b)).map(|i| self.shown[i].path.clone()));
-                self.tabs[cur].picked = picked;
+                let mut picked = self.s.box_before.clone();
+                picked.extend((0..self.s.shown.len()).filter(|i| rect_of(*i).shrink2(inner).intersects(b)).map(|i| self.s.shown[i].path.clone()));
+                self.s.tabs[cur].picked = picked;
                 // at the edge the folder scrolls along
                 let clip = ui.clip_rect();
                 let by = if p.y > clip.bottom() - 20.0 { clip.bottom() - 20.0 - p.y } else if p.y < clip.top() + 20.0 { clip.top() + 20.0 - p.y } else { 0.0 };
@@ -1785,20 +2039,20 @@ impl App {
                     ui.ctx().request_repaint();
                 }
             } else {
-                self.box_from = None;
+                self.s.box_from = None;
             }
         }
     }
 
     fn one(&mut self, ui: &mut Ui, i: usize, r: Rect, hover: bool, grid: bool, zoom: f32) {
         // renaming can empty the list in the middle of painting it
-        let Some(e) = self.shown.get(i).cloned() else { return };
+        let Some(e) = self.s.shown.get(i).cloned() else { return };
         let picked = self.tab().picked.contains(&e.path);
-        let target = e.dir && self.tab().place != Place::Trash && self.drop_target(r, &e.path);
+        let target = e.dir && self.dir().is_some() && self.drop_target(r, &e.path);
         let faint = e.hidden || self.cut.contains(&e.path);
         let col = if faint { DIM } else { TEXT };
         let back = if picked { PICKED } else if hover { HOVER } else { Color32::TRANSPARENT };
-        let editing = self.rename.as_ref().is_some_and(|x| x.path == e.path);
+        let editing = self.s.rename.as_ref().is_some_and(|x| x.path == e.path);
         if grid {
             let b = r.shrink(3.0);
             ui.painter().rect_filled(b, 6.0, back);
@@ -1820,7 +2074,7 @@ impl App {
             let cut = g.elided;
             let h = g.size().y;
             ui.painter().galley(pos2(names.center().x, names.top()), g, col);
-            if !self.search.is_empty() || self.tab().place == Place::Trash {
+            if (!self.s.search.is_empty() && self.dir().is_some()) || self.tab().place == Place::Trash {
                 centered(ui, pos2(names.center().x, names.top() + h + 5.0), names.width(), &e.place, 10.5, DIM);
             }
             if hover && cut {
@@ -1854,7 +2108,8 @@ impl App {
     }
 
     fn picture(&mut self, ui: &Ui, e: &Entry, r: Rect, faint: bool) {
-        let Some(t) = self.thumbs.get(e) else { return icons::entry(ui.painter(), e, r, faint) };
+        let inside = matches!(self.tab().place, Place::Zip(..));
+        let Some(t) = (if inside { None } else { self.thumbs.get(e) }) else { return icons::entry(ui.painter(), e, r, faint) };
         let s = t.resolution_vec2();
         // never bigger than it is, never cut
         let by = (r.width() / s.x).min(r.height() / s.y).min((r.width() / 256.0).max(if e.kind == Kind::Program { 1.5 } else { 1.0 }));
@@ -1869,7 +2124,7 @@ impl App {
     }
 
     fn edit_name(&mut self, ui: &mut Ui, r: Rect) {
-        let Some(mut n) = self.rename.take() else { return };
+        let Some(mut n) = self.s.rename.take() else { return };
         let e = ui.put(r, egui::TextEdit::singleline(&mut n.text).margin(egui::Margin::symmetric(4, 4)));
         if n.fresh {
             n.fresh = false;
@@ -1879,12 +2134,12 @@ impl App {
             let mut s = egui::TextEdit::load_state(ui.ctx(), e.id).unwrap_or_default();
             s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(to))));
             s.store(ui.ctx(), e.id);
-            self.rename = Some(n);
+            self.s.rename = Some(n);
         } else if ui.input(|i| i.key_pressed(Key::Escape)) {
         } else if e.lost_focus() {
             self.finish_rename(n);
         } else {
-            self.rename = Some(n);
+            self.s.rename = Some(n);
         }
     }
 
@@ -1934,6 +2189,24 @@ impl App {
             }
             return;
         }
+        if let Place::Zip(z, _) = self.place() {
+            if !list.is_empty() {
+                if item(ui, "Open", "Enter") {
+                    self.open_picked();
+                }
+                if item(ui, "Copy", "Ctrl+C") {
+                    self.copy(false);
+                }
+                if item(ui, "Unpack these next to the zip", "") {
+                    self.zip_out(ZipFor::Beside);
+                }
+                ui.separator();
+            }
+            if item(ui, "Unpack everything", "") {
+                self.unpack(&[z], None);
+            }
+            return;
+        }
         if list.is_empty() {
             if item(ui, "New folder", "Ctrl+Shift+N") {
                 self.new_folder();
@@ -1953,7 +2226,7 @@ impl App {
             self.sort_menu(ui);
             ui.separator();
             if ui.checkbox(&mut self.prefs.hidden, "Show hidden files").changed() {
-                self.refilter();
+                self.both(|a| a.refilter());
             }
             if item(ui, "Terminal here", "") {
                 if let Some(Err(e)) = self.dir().map(|d| plat::terminal(&d)) {
@@ -1979,10 +2252,10 @@ impl App {
                     self.say(m);
                 }
             }
-            if !self.search.is_empty() && item(ui, "Show in its folder", "") {
+            if !self.s.search.is_empty() && item(ui, "Show in its folder", "") {
                 let p = e.path.clone();
                 self.go(Place::Dir(p.parent().unwrap_or(Path::new("/")).to_path_buf()));
-                self.pick_next.push(p);
+                self.s.pick_next.push(p);
                 return;
             }
             if let Some((_, l)) = self.programs.clone().filter(|(p, l)| *p == e.path && !l.is_empty()) {
@@ -2088,9 +2361,9 @@ impl App {
         }
         ui.horizontal(|ui| {
             let picked = self.picked_entries();
-            let mut t = if self.searching { format!("{} found, still searching", self.shown.len()) } else { count(self.shown.len(), if self.search.is_empty() { "" } else { "found" }) };
+            let mut t = if self.s.searching { format!("{} found, still searching", self.s.shown.len()) } else { count(self.s.shown.len(), if self.s.search.is_empty() { "" } else { "found" }) };
             if !picked.is_empty() {
-                t = format!("{} of {} selected", picked.len(), self.shown.len());
+                t = format!("{} of {} selected", picked.len(), self.s.shown.len());
                 let bytes: u64 = picked.iter().map(|e| e.size).sum();
                 if picked.iter().any(|e| !e.dir) {
                     t += &format!(", {}", fsx::size(bytes));
@@ -2200,7 +2473,7 @@ impl App {
                 if !why.is_empty() {
                     ui.label(why.as_str());
                 }
-                let what = if list.len() == 1 { self.trashed.get(&list[0]).map_or_else(|| ops::name_of(&list[0]), |t| ops::name_of(&t.from)) } else { format!("{} items", list.len()) };
+                let what = if list.len() == 1 { self.s.trashed.get(&list[0]).map_or_else(|| ops::name_of(&list[0]), |t| ops::name_of(&t.from)) } else { format!("{} items", list.len()) };
                 ui.label(RichText::new(what).strong());
                 ui.label("This can't be undone.");
                 match yes_no(ui, "Delete", esc) {
@@ -2292,7 +2565,7 @@ impl App {
                     Some(false) => false,
                     a if (a.is_some() || enter) && bad.is_none() => {
                         let (done, e) = ops::rename_many(list, &n);
-                        self.pick_next = done.iter().map(|m| m.1.clone()).collect();
+                        self.s.pick_next = done.iter().map(|m| m.1.clone()).collect();
                         match e {
                             Some(e) => self.say(e),
                             None => self.say(format!("{} renamed. Ctrl+Z takes it back.", count(done.len(), ""))),
@@ -2300,7 +2573,7 @@ impl App {
                         if !done.is_empty() {
                             self.undo.push(Undo::Moved(done));
                         }
-                        if self.search.is_empty() { self.load() } else { self.search_now() }
+                        if self.s.search.is_empty() { self.load() } else { self.search_now() }
                         false
                     }
                     _ => true,
@@ -2382,7 +2655,24 @@ impl App {
     }
 }
 
+impl App {
+    fn half(&mut self, ui: &mut Ui, name: &str) {
+        ui.push_id(name, |ui| {
+            if self.s.tabs.len() > 1 {
+                self.tab_row(ui);
+            }
+            self.bar(ui);
+            ui.add_space(6.0);
+            self.folder(ui);
+        });
+    }
+}
+
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let _ = std::fs::remove_dir_all(hand_over());
+    }
+
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // while the desktop carries the files, the window never hears that the button was let go
         let held = self.held.as_ref().is_some_and(|h| h.outside) || std::mem::take(&mut self.released);
@@ -2398,17 +2688,48 @@ impl eframe::App for App {
         let ctx = root.ctx().clone();
         self.hear();
         self.thumbs.tick(&ctx);
+        // the half that is clicked is the active one, before anything reacts to the click
+        if self.other.is_some() && self.dialog.is_none() && !egui::Popup::is_any_open(&ctx) {
+            let at = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.latest_pos()).flatten());
+            if at.is_some_and(|p| self.halves[!self.right as usize].contains(p)) {
+                if let Some(r) = self.s.rename.take() {
+                    self.finish_rename(r);
+                }
+                self.cross();
+            }
+        }
         self.keys(&ctx);
         self.target = None;
         egui::Panel::left("rail").resizable(false).exact_size(204.0).frame(egui::Frame::new().fill(RAIL)).show(root, |ui| self.rail(ui));
         egui::Panel::bottom("low").frame(egui::Frame::new().fill(RAIL).inner_margin(egui::Margin::symmetric(12, 7))).show(root, |ui| self.bottom(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin { left: 12, right: 6, top: 8, bottom: 0 })).show(root, |ui| {
-            if self.tabs.len() > 1 {
-                self.tab_row(ui);
+            let all = ui.available_rect_before_wrap();
+            if self.other.is_none() {
+                self.halves = [all, Rect::NOTHING];
+                return self.half(ui, "left");
             }
-            self.bar(ui);
-            ui.add_space(6.0);
-            self.folder(ui);
+            let mid = all.center().x;
+            self.halves = [Rect::from_min_max(all.min, pos2(mid - 8.0, all.bottom())), Rect::from_min_max(pos2(mid + 8.0, all.top()), all.max)];
+            ui.painter().vline(mid, all.y_range(), Stroke::new(1.0, LINE));
+            let active = self.right;
+            for (i, name) in ["left", "right"].into_iter().enumerate() {
+                let r = self.halves[i];
+                if i == active as usize {
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), all.top() - 6.0), vec2(r.width(), 2.0)), 1.0, ACCENT);
+                }
+                // draws the half that lies there, whichever is active
+                let other = (i == 1) != self.right;
+                if other {
+                    self.cross();
+                }
+                let mut child = ui.new_child(egui::UiBuilder::new().id_salt(name).max_rect(r));
+                child.set_clip_rect(r.expand2(vec2(4.0, 0.0)));
+                self.half(&mut child, name);
+                if other {
+                    self.cross();
+                }
+            }
+            ui.allocate_rect(all, Sense::hover());
         });
         self.dialogs(&ctx);
         if let Some(h) = &self.held {
@@ -2442,6 +2763,15 @@ impl eframe::App for App {
             self.saved = self.prefs.clone();
         }
     }
+}
+
+/// For files from a zip that are opened, copied or dragged. Emptied when the window closes.
+fn hand_over() -> PathBuf {
+    std::env::temp_dir().join(format!("floppa-files-{}", std::process::id()))
+}
+
+fn zip_words(e: &str) -> String {
+    if e == "PASSWORD" { "It has a password. Use \"Unpack everything\", which asks for it".into() } else { e.to_string() }
 }
 
 /// Not a folder: the trash as something to drop on.

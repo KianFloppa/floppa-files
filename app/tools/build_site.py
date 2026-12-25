@@ -164,9 +164,10 @@ def ticks(rows):
 
 FEATURES = [
     ("Tabs", "Several folders in one window. Drag files onto a tab to put them there."),
+    ("Two folders side by side", "F3 splits the window. Drag files from one side to the other."),
     ("Previews", "Pictures and videos show what is inside, from small to very large (Ctrl and the mouse wheel)."),
     ("Search that starts when you type", "Just type. It looks in this folder and in everything below it."),
-    ("Zip built in", "Unpack zip, 7z, rar and tar files, also with a password, and make new zip files."),
+    ("Zip built in", "Open a zip file like a folder and take out what you need. Unpack zip, 7z, rar and tar files, also with a password, and make new zip files."),
     ("Safe copying", "Speed and time left, and Stop at any moment. A half copied file never takes the real name, and nothing is replaced without asking."),
     ("Rename many at once", "Select them, press F2, type one name: Clip 1, Clip 2, Clip 3."),
     ("Undo", "Ctrl+Z takes back moving, renaming, copying and deleting to the trash."),
@@ -197,7 +198,7 @@ def home():
 def download():
     main = f"""<div class="wrap narrow prose">
 <h1>Download</h1>
-<p class="lede">Version {VER}, updated {UPDATED}. One file, no installer.</p>
+<p class="lede">Version {VER}, updated {UPDATED}. One file, no installer. It tells you when there is a new version.</p>
 <div class="os">
 <div class="dl-card"><h2>Windows</h2><a class="btn-dl" href="/{EXE}" download>{WIN_SVG}Download for Windows</a><p class="meta">{EXE}, {SIZE}. 64-bit.</p></div>
 <div class="dl-card"><h2>Linux</h2><a class="btn-dl" href="/{LIN}" download>{TUX_SVG}Download for Linux</a><p class="meta">{LIN}, {LSIZE}. 64-bit. Run <code>chmod +x {LIN}</code> first.</p></div>
@@ -213,17 +214,19 @@ def download():
 def features():
     main = f"""<div class="wrap narrow prose"><h1>Features</h1>
 {ticks(FEATURES)}
+<h2>Two folders</h2>
+<img class="shot wide" src="/assets/two.png" width="1180" height="740" loading="lazy" alt="Floppa Files with two folders side by side">
 <h2>List view</h2>
 <img class="shot wide" src="/assets/list.png" width="1180" height="740" loading="lazy" alt="Floppa Files in list view with date, kind and size">
 <h2>Not in this version yet</h2>
-{ticks([("Network drives on Linux", "Addresses like smb:// open in the system's own file manager. On Windows, shared folders work."), ("Phones", "Phones connected by cable don't show up."), ("Looking into zip files", "A zip file is unpacked, not opened like a folder.")])}
+{ticks([("Network drives on Linux", "Addresses like smb:// open in the system's own file manager. On Windows, shared folders work."), ("Phones", "Phones connected by cable don't show up."), ("Changing a zip file", "You can look into it and take files out, but not put new ones in. 7z and rar files are unpacked as a whole.")])}
 </div>"""
     page("/features/", "Features – Floppa Files", "What Floppa Files does on Windows and Linux, and what the first version does not have yet.", main, crumb="Features")
 
 
 KEYS = [("Just type", "Search"), ("Enter", "Open"), ("Backspace", "Up one folder"), ("Alt+Left, Alt+Right", "Back and forward (also the side buttons of your mouse)"),
         ("F2", "Rename, also several at once"), ("Delete", "Move to trash"), ("Shift+Delete", "Delete for good"), ("Ctrl+Z", "Undo"), ("Ctrl+C, Ctrl+X, Ctrl+V", "Copy, cut, paste. A copied picture becomes a file."),
-        ("Ctrl+Shift+N", "New folder"), ("Ctrl+T, Ctrl+W, Ctrl+Tab", "New tab, close tab, next tab"), ("Ctrl+L", "Type a path"), ("Ctrl+H", "Show hidden files"),
+        ("Ctrl+Shift+N", "New folder"), ("Ctrl+T, Ctrl+W, Ctrl+Tab", "New tab, close tab, next tab"), ("F3", "Two folders side by side, or one again"), ("Tab", "The other side"), ("Ctrl+L", "Type a path"), ("Ctrl+H", "Show hidden files"),
         ("Ctrl+1, Ctrl+2", "Pictures or list"), ("Ctrl and mouse wheel", "Bigger or smaller"), ("Middle click", "Open a folder in a new tab"), ("Alt+Enter", "Properties")]
 
 
@@ -240,10 +243,10 @@ def patch_notes():
 
 def privacy():
     main = f"""<div class="wrap narrow prose"><h1>Privacy</h1>
-<h2>The app</h2><p>It shows and changes the files you tell it to. It stores its settings on your computer, and on Linux small previews in the folder all programs share for that. It never goes online.</p>
+<h2>The app</h2><p>It shows and changes the files you tell it to. It stores its settings on your computer, and on Linux small previews in the folder all programs share for that. It goes online for one thing: once a day it asks this website if there is a newer version, and downloads it only when you click Update. You can switch that off in its menu. On FloppaOS the system updates it, so it never asks.</p>
 <h2>This website</h2><p>No cookies, no analytics, no ads. Cloudflare Pages hosts it and processes your IP address to deliver the pages (<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare privacy policy</a>).</p>
 <p>Responsible: KianFloppa, see the <a href="{IMPRINT}" rel="noopener">legal imprint</a>.</p></div>"""
-    page("/privacy/", "Privacy policy – Floppa Files", "Privacy policy of Floppa Files and its website: no cookies, no tracking, and the app never goes online.", main, crumb="Privacy")
+    page("/privacy/", "Privacy policy – Floppa Files", "Privacy policy of Floppa Files and its website: no cookies, no tracking, and the app only looks for updates.", main, crumb="Privacy")
 
 
 def legal():

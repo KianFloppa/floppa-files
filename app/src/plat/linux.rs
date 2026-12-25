@@ -42,6 +42,16 @@ pub fn local(t: i64) -> (i32, u32, u32, u32, u32) {
     }
 }
 
+/// Local time as seconds since 1970
+pub fn from_local(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> i64 {
+    // SAFETY: mktime only reads and corrects the struct it is given
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_isdst) = (y - 1900, mo as i32 - 1, d as i32, h as i32, mi as i32, -1);
+        libc::mktime(&mut tm) as i64
+    }
+}
+
 /// (free, all) bytes
 pub fn free_space(p: &Path) -> Option<(u64, u64)> {
     let c = CString::new(p.as_os_str().as_bytes()).ok()?;
@@ -767,7 +777,9 @@ NAME="/dev/zram0" LABEL="zram0" FSTYPE="swap" SIZE="1" MOUNTPOINTS="[SWAP]" RM="
         let d = Dir::new("watch");
         let e = Dir::new("watch2");
         let (send, got) = std::sync::mpsc::channel();
-        let mut w = Watch::new(move || drop(send.send(())));
+        let mut w = Watch::new(move || {
+            let _ = send.send(());
+        });
         w.follow(Some(&d.0));
         d.put("new.txt", "x");
         let wait = |ms| got.recv_timeout(std::time::Duration::from_millis(ms)).is_ok();
@@ -800,6 +812,13 @@ NAME="/dev/zram0" LABEL="zram0" FSTYPE="swap" SIZE="1" MOUNTPOINTS="[SWAP]" RM="
         super::super::restore_from(&[a.clone()]).unwrap();
         assert!(a.exists() && trash_list().iter().all(|t| t.from != a));
         std::env::remove_var("XDG_DATA_HOME");
+    }
+
+    #[test]
+    fn times() {
+        let t = 1_766_000_000 / 60 * 60;
+        let (y, mo, d, h, mi) = local(t);
+        assert_eq!(from_local(y, mo, d, h, mi), t);
     }
 
     #[test]
