@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.4",
+  "date": "2026-12-26",
+  "notes": "Put files into a zip and delete them out of it. Ctrl+Y does an undone step again. Ctrl+Shift+T brings back a closed tab. The address bar suggests folders. Shortcuts and links, checksums, and more in Properties."
+ },
+ {
   "version": "0.1.3",
   "date": "2026-12-25",
   "notes": "Check for updates with a button in the menu: it tells you if you have the newest version. Windows shows the new logo after an update."
