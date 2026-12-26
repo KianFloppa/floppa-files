@@ -1,13 +1,13 @@
 {
-  "version": "0.1.6",
-  "notes": "Linux: Windows drives open even when Windows is only half shut down, and the app says what to do. The password is asked once.",
+  "version": "0.1.7",
+  "notes": "Search by kind, size and date, and inside text and Office files (the funnel next to the search). Preview of the selected file with Alt+P.",
   "date": "2026-12-26",
   "windows": {
     "file": "FloppaFiles.exe",
-    "sha256": "69b52344bebdb7cfe9a9f02403635bcd06336d4f2358ba32c5c7eeeb2854251a"
+    "sha256": "868b0696147068fb5ed95698179a2e9a38444a8de8487883a167d8be7641133b"
   },
   "linux": {
     "file": "floppa-files-linux-x86_64",
-    "sha256": "6ae375092f2ea13c1cb89d76e7c0ad3ae11eec5d18ba379882d0585e2e27cfdc"
+    "sha256": "679cb08e93f225da7d14e80069624f396272c7dd03dbde62c16e29d0ecbe9742"
   }
 }

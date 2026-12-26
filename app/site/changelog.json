@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.7",
+  "date": "2026-12-26",
+  "notes": "Search by kind, size and date, and inside text and Office files (the funnel next to the search). Preview of the selected file with Alt+P."
+ },
+ {
   "version": "0.1.6",
   "date": "2026-12-26",
   "notes": "Linux: Windows drives open even when Windows is only half shut down, and the app says what to do. The password is asked once."
