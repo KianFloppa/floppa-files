@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.5",
+  "date": "2026-12-26",
+  "notes": "Linux: network drives and phones. Click Connect on the left, type the name of your NAS or PC and pick a folder; it stays in the list. Phones by cable show up there too."
+ },
+ {
   "version": "0.1.4",
   "date": "2026-12-26",
   "notes": "Put files into a zip and delete them out of it. Ctrl+Y does an undone step again. Ctrl+Shift+T brings back a closed tab. The address bar suggests folders. Shortcuts and links, checksums, and more in Properties."
