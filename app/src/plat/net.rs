@@ -156,6 +156,9 @@ pub fn connect(a: &str, login: Option<&Login>, trust: bool) -> Answer {
     }
     match local(&a) {
         Some(p) => {
+            if let Err(e) = patient(|| std::fs::read_dir(&p).map(|_| ())) {
+                return Answer::Failed(crate::ops::plain(&e));
+            }
             // SSH opens the whole computer; what one wants is one's own folder
             let own = p.join("home").join(&who);
             let p = if kind == "sftp" && path.is_empty() && !who.is_empty() && own.is_dir() { own } else { p };
@@ -165,6 +168,17 @@ pub fn connect(a: &str, login: Option<&Login>, trust: bool) -> Answer {
         }
         None => Answer::Failed("It is open, but its folder was not found (gvfsd-fuse)".into()),
     }
+}
+
+/// Right after connecting, the folder sometimes answers with "input/output error" for a moment.
+fn patient<T>(ask: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..15 {
+        match ask() {
+            Err(e) if e.raw_os_error() == Some(5) => std::thread::sleep(Duration::from_millis(100)),
+            r => return r,
+        }
+    }
+    ask()
 }
 
 fn local(a: &str) -> Option<PathBuf> {
@@ -407,7 +421,7 @@ pub fn copy(from: &Path, to: &Path, size: u64, stop: &dyn Fn() -> bool) -> std::
         let _ = std::fs::remove_file(to);
         return Err(wrong(e.lines().rev().find(|l| l.starts_with("gio: ")).and_then(|l| l.rsplit(": ").next()).unwrap_or("the phone didn't take it").to_string()));
     }
-    if std::fs::metadata(to)?.len() != size {
+    if patient(|| std::fs::metadata(to))?.len() != size {
         let _ = std::fs::remove_file(to);
         return Err(wrong("the copy is shorter than the original".into()));
     }
