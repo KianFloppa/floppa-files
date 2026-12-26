@@ -85,7 +85,8 @@ def header(path):
 FOOTER = f"""<footer class="foot"><div class="wrap">
 <div id="kf-footer" data-by="Made by" data-links="Legal imprint|{IMPRINT};Privacy|/privacy/;Terms|/legal/;Source code|{GITHUB}" data-note="Only official download: floppafilemanager.pages.dev. Not affiliated with Microsoft. Windows is a trademark of Microsoft Corporation."></div>
 </div></footer>
-<script src="/assets/kf-footer.js?v={asset_v('kf-footer.js')}" defer></script>"""
+<script src="/assets/kf-footer.js?v={asset_v('kf-footer.js')}" defer></script>
+<script src="/now/count.js" defer></script>"""
 
 
 def breadcrumbs(path, name):
@@ -245,7 +246,8 @@ def patch_notes():
 def privacy():
     main = f"""<div class="wrap narrow prose"><h1>Privacy</h1>
 <h2>The app</h2><p>It shows and changes the files you tell it to. It stores its settings on your computer, and on Linux small previews in the folder all programs share for that. It connects to network drives only when you enter their address, and hands passwords to your system's password store only if you tick that. Apart from that it goes online for one thing: once a day it asks this website if there is a newer version (also when you click Check for updates), and downloads it only when you click Update. You can switch that off in its menu. On FloppaOS the system updates it, so it only asks when you click Check for updates.</p>
-<h2>This website</h2><p>No cookies, no analytics, no ads. Cloudflare Pages hosts it and processes your IP address to deliver the pages (<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare privacy policy</a>).</p>
+<h2>This website</h2><p>No cookies, no ads. Cloudflare Pages hosts it and processes your IP address to deliver the pages (<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare privacy policy</a>).</p>
+<p>Live visitor counter: while a page is open, it keeps a connection to our counter, which holds your country (as Cloudflare reports it) and the page you are on, only in memory. To count each device once per day, a one-way code is made from your IP address, your browser name and a random value that changes every day; the codes are deleted every day at midnight UTC. Kept are only totals: visits per country and day for 30 days, and the most people online at once. No IP address, cookie or identifier is stored. Legal basis: Art. 6(1)(f) GDPR (visitor statistics without personal profiles); you can object under Art. 21 GDPR.</p>
 <p>Responsible: KianFloppa, see the <a href="{IMPRINT}" rel="noopener">legal imprint</a>.</p></div>"""
     page("/privacy/", "Privacy policy – Floppa Files", "Privacy policy of Floppa Files and its website: no cookies, no tracking, and the app only looks for updates.", main, crumb="Privacy")
 
