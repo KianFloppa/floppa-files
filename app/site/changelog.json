@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.6",
+  "date": "2026-12-26",
+  "notes": "Linux: Windows drives open even when Windows is only half shut down, and the app says what to do. The password is asked once."
+ },
+ {
   "version": "0.1.5",
   "date": "2026-12-26",
   "notes": "Linux: network drives and phones. Click Connect on the left, type the name of your NAS or PC and pick a folder; it stays in the list. Phones by cable show up there too."

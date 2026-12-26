@@ -1,13 +1,13 @@
 {
-  "version": "0.1.5",
-  "notes": "Linux: network drives and phones. Click Connect on the left, type the name of your NAS or PC and pick a folder; it stays in the list. Phones by cable show up there too.",
+  "version": "0.1.6",
+  "notes": "Linux: Windows drives open even when Windows is only half shut down, and the app says what to do. The password is asked once.",
   "date": "2026-12-26",
   "windows": {
     "file": "FloppaFiles.exe",
-    "sha256": "ea391310fdc38063e0368f4fd79726ff3b822d372e73c9858a61f62e76b6a6ca"
+    "sha256": "69b52344bebdb7cfe9a9f02403635bcd06336d4f2358ba32c5c7eeeb2854251a"
   },
   "linux": {
     "file": "floppa-files-linux-x86_64",
-    "sha256": "3ae7c2507b11a001e93bb42064e3042c664c31150bb3d747bb1e94be19ecc2cd"
+    "sha256": "6ae375092f2ea13c1cb89d76e7c0ad3ae11eec5d18ba379882d0585e2e27cfdc"
   }
 }
