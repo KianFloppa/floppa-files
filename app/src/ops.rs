@@ -652,7 +652,7 @@ fn run_tar(job: &Job, mut c: std::process::Command) -> Result<(), String> {
             }
         }
     });
-    let mut last = String::new();
+    let (mut last, mut locked) = (String::new(), false);
     loop {
         if job.stopped() {
             let _ = child.kill();
@@ -661,10 +661,13 @@ fn run_tar(job: &Job, mut c: std::process::Command) -> Result<(), String> {
         }
         match lines.recv_timeout(std::time::Duration::from_millis(100)) {
             Ok(l) => {
-                if let Some(entry) = l.strip_prefix("x ").or_else(|| l.strip_prefix("a ")) {
+                if let Some(entry) = l.strip_prefix("x ").or_else(|| l.strip_prefix("a ")).or_else(|| l.strip_prefix("- ")) {
                     *job.now.lock().unwrap() = entry.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or(entry).to_string();
                     job.done.fetch_add(1, Relaxed);
                 } else if !l.is_empty() {
+                    let low = l.to_ascii_lowercase();
+                    // 7z says it in the middle and ends with a count of errors
+                    locked |= low.contains("passphrase") || low.contains("encrypt") || low.contains("password");
                     last = l;
                 }
             }
@@ -677,13 +680,32 @@ fn run_tar(job: &Job, mut c: std::process::Command) -> Result<(), String> {
         return Ok(());
     }
     let low = last.to_ascii_lowercase();
-    Err(if low.contains("passphrase") || low.contains("encrypt") || low.contains("password") {
+    Err(if locked {
         "PASSWORD".into()
     } else if low.contains("no space") {
         "The drive is full".into()
     } else {
         format!("This file is damaged or of an unknown kind ({})", last.trim_start_matches("bsdtar: ").trim_start_matches("tar.exe: "))
     })
+}
+
+/// None when 7-Zip is not installed (Windows: the program people have for that opens such files itself).
+fn seven_zip(job: &Job, file: &Path, into: &Path, password: Option<&str>) -> Option<Result<(), String>> {
+    if cfg!(windows) || !Path::new("/usr/bin/7z").exists() {
+        return None;
+    }
+    // what tar already put there
+    for e in fs::read_dir(into).ok()?.flatten() {
+        let p = e.path();
+        let _ = if e.file_type().is_ok_and(|t| t.is_dir()) { fs::remove_dir_all(p) } else { fs::remove_file(p) };
+    }
+    let mut c = std::process::Command::new("/usr/bin/7z");
+    // never asks (-y, and -p even without a password); all it says goes where run_tar reads. "../" is refused by 7z itself.
+    c.args(["x", "-y", "-bb1", "-bd", "-bso2", "-bse2", "-spd"]).arg(format!("-p{}", password.unwrap_or("")));
+    let mut out = std::ffi::OsString::from("-o");
+    out.push(into);
+    c.arg(out).arg("--").arg(file).stdin(std::process::Stdio::null());
+    Some(run_tar(job, c))
 }
 
 /// Unpacks next to the packed file. One thing inside: that thing. Several: a folder with the file's name.
@@ -700,7 +722,14 @@ pub fn unpack(job: &Job, file: &Path, into: &Path, password: Option<&str>) -> Re
     }
     // paths that lead out of the folder ("../") and links that do are refused by bsdtar itself
     c.arg("-xvf").arg(file).arg("-C").arg(&temp);
-    run_tar(job, c).map_err(clean)?;
+    if let Err(e) = run_tar(job, c) {
+        // 7z and rar files with a password, and a few rare kinds, are too much for tar: 7-Zip's program, where it is there
+        match if e.is_empty() || e.contains("full") { None } else { seven_zip(job, file, &temp, password) } {
+            Some(Ok(())) => {}
+            Some(Err(e)) => return Err(clean(e)),
+            None => return Err(clean(e)),
+        }
+    }
     let inside: Vec<PathBuf> = fs::read_dir(&temp).map_err(|e| clean(plain(&e)))?.flatten().map(|e| e.path()).collect();
     if inside.is_empty() {
         return Err(clean("There is nothing in this file".into()));
@@ -1039,6 +1068,16 @@ pub mod tests {
         let two = pack(&Job::new(""), &[d.0.join("Fotos"), d.0.join("-x.txt")]).unwrap();
         let out = unpack(&Job::new(""), &two, &d.0, None).unwrap();
         assert_eq!(fs::read_to_string(out.join("-x.txt")).unwrap(), "dash");
+        if Path::new("/usr/bin/7z").exists() && cfg!(unix) {
+            let (f, z) = (d.put("geheim.txt", "s"), d.0.join("a.7z"));
+            let made = std::process::Command::new("/usr/bin/7z").args(["a", "-pabc", "-mhe=on"]).arg(&z).arg(&f).output().unwrap();
+            assert!(made.status.success());
+            fs::remove_file(&f).unwrap();
+            assert_eq!(unpack(&Job::new(""), &z, &d.0, None).unwrap_err(), "PASSWORD");
+            assert_eq!(unpack(&Job::new(""), &z, &d.0, Some("no")).unwrap_err(), "PASSWORD");
+            unpack(&Job::new(""), &z, &d.0, Some("abc")).unwrap();
+            assert_eq!(d.read("geheim.txt"), "s");
+        }
         let bad = d.put("bad.zip", "this is no zip");
         assert!(unpack(&Job::new(""), &bad, &d.0, None).is_err());
         assert!(!d.list().iter().any(|n| n.starts_with(".floppa")), "{:?}", d.list());

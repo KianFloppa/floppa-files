@@ -377,7 +377,7 @@ fn needs_big_font(s: &str) -> bool {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Place, pick: Vec<PathBuf>) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Place, pick: Vec<PathBuf>, unpack: bool) -> App {
         let ctx = cc.egui_ctx.clone();
         fonts(&ctx, false);
         ctx.set_theme(egui::Theme::Dark);
@@ -443,7 +443,7 @@ impl App {
         #[cfg(target_os = "linux")]
         plat::net::keep(&prefs.net);
         let mut a = App {
-            s: Side::new(start, pick, first),
+            s: Side::new(start, pick.clone(), first),
             other: None,
             right: false,
             halves: [Rect::NOTHING; 2],
@@ -484,6 +484,9 @@ impl App {
             wl,
         };
         a.load();
+        if unpack {
+            a.unpack(&pick, None);
+        }
         if a.prefs.version != crate::VERSION {
             // the logo may be a new one
             a.prefs.version = crate::VERSION.into();

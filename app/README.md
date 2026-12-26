@@ -10,7 +10,7 @@ A free file manager for **Windows and Linux**, written in Rust: the same on both
 - Tabs, two folders side by side, picture and list view, previews of pictures and videos, search below the folder as soon as you type
 - Copy and move with speed, time left and Stop; asks before anything is replaced
 - Trash, undo and redo, rename in place or many at once, new folder, properties, checksum, links and shortcuts
-- Look into zip files like into folders; unpack zip, 7z, rar and tar (also with a password), make zip files, put files into a zip and delete them out of it
+- Look into zip files like into folders; unpack zip, 7z, rar and tar (zip also with a password; on Linux with 7-Zip installed 7z and rar too), make zip files, put files into a zip and delete them out of it
 - Drag files into other programs and back, on Windows, X11 and Wayland; copy and paste files between programs
 - Drives with free space, opening and ejecting; pinned folders; Steam games
 - Linux: "Show in folder" of browsers and Steam (`org.freedesktop.FileManager1`)
