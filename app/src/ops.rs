@@ -279,8 +279,7 @@ pub fn transfer(job: &Job, from: &[PathBuf], to: &Path, moving: bool, ask: &mut 
 fn on_same_drive(f: &Path, to: &Path) -> bool {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
-        matches!((fs::symlink_metadata(f), fs::metadata(to)), (Ok(a), Ok(b)) if a.dev() == b.dev())
+        crate::plat::same_drive(f, to)
     }
     #[cfg(not(unix))]
     {
@@ -412,6 +411,15 @@ impl Work<'_> {
         }
         if !meta.is_file() {
             return Err(io::Error::other("this is not a normal file"));
+        }
+        #[cfg(target_os = "linux")]
+        if crate::plat::net::phone(from) || crate::plat::net::phone(to) {
+            if replace {
+                fs::remove_file(to)?;
+            }
+            let done = crate::plat::net::copy(from, to, meta.len(), &|| self.job.stopped())?.is_some();
+            self.job.done.fetch_add(meta.len(), Relaxed);
+            return Ok(done);
         }
         let dir = to.parent().unwrap_or(Path::new(""));
         // a number of its own for every file: no need to ask the disk if the name is free

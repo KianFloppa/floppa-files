@@ -201,7 +201,7 @@ pub fn drives() -> Vec<Drive> {
         let label = from_wide(&name).to_string_lossy().into_owned();
         let label = if label.is_empty() { if kind == 2 { "USB drive" } else { "Local disk" }.to_string() } else { label };
         let (free, total) = free_space(Path::new(&root)).unwrap_or_default();
-        out.push(Drive { name: format!("{label} ({d})"), at: Some(root.into()), id: d, free, total, removable: kind == 2 });
+        out.push(Drive { name: format!("{label} ({d})"), at: Some(root.into()), id: d, free, total, removable: kind == 2, ..Drive::default() });
     }
     out
 }

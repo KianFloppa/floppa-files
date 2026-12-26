@@ -14,10 +14,10 @@ A free file manager for **Windows and Linux**, written in Rust: the same on both
 - Drag files into other programs and back, on Windows, X11 and Wayland; copy and paste files between programs
 - Drives with free space, opening and ejecting; pinned folders; Steam games
 - Linux: "Show in folder" of browsers and Steam (`org.freedesktop.FileManager1`)
-
+- Linux: network drives (Windows shares, SSH, FTP, WebDAV) and phones by cable, through gvfs
 - Looks for a newer version once a day (not when the system's package manager installed it)
 
-Not there yet: network addresses and phones on Linux.
+Network drives need the packages `gvfs`, `gvfs-smb` and gvfsd-fuse, phones `gvfs-mtp` (Android) or `gvfs-afc` (iPhone); `libsecret`'s secret-tool keeps passwords. `tools/net-test.sh` tests network drives with real servers.
 
 ## How it is built
 | File | What it does |

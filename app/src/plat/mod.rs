@@ -17,6 +17,16 @@ pub struct Drive {
     pub free: u64,
     pub total: u64,
     pub removable: bool,
+    pub what: What,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum What {
+    #[default]
+    Disk,
+    /// Linux: a folder on another computer
+    Net,
+    Phone,
 }
 
 /// Something in the trash.

@@ -44,6 +44,8 @@ impl Place {
             Place::Trash => "Trash".into(),
             Place::Zip(z, i) => ops::name_of(if i.as_os_str().is_empty() { z } else { i }),
             Place::Dir(p) if *p == plat::home() => "Home".into(),
+            #[cfg(target_os = "linux")]
+            Place::Dir(p) if plat::net::title(p).is_some() => plat::net::title(p).unwrap(),
             Place::Dir(p) => ops::name_of(p),
         }
     }
@@ -123,6 +125,9 @@ enum Msg {
     Updated(Result<(), String>),
     /// Asked with the button: the newest version, or no answer
     Newest(Option<(String, String)>),
+    /// what came of an address; true: in a new tab
+    #[cfg(target_os = "linux")]
+    Net(String, plat::net::Answer, bool),
     /// the folders in a folder, for the address bar
     Dirs(PathBuf, Vec<String>),
     Programs(PathBuf, Vec<Program>),
@@ -161,6 +166,24 @@ enum Dialog {
     New { name: String, folder: bool },
     Names { list: Vec<PathBuf>, name: String },
     Info(Info),
+    #[cfg(target_os = "linux")]
+    Net(Net),
+}
+
+/// "Connect to a network drive"
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Net {
+    address: String,
+    login: plat::net::Login,
+    ask: bool,
+    trust: bool,
+    busy: bool,
+    tab: bool,
+    /// the first field gets the keyboard once
+    ready: bool,
+    say: String,
+    shares: Vec<String>,
 }
 
 struct Info {
@@ -372,6 +395,8 @@ impl App {
             }
         };
         let prefs = Prefs::load();
+        #[cfg(target_os = "linux")]
+        plat::net::keep(&prefs.net);
         let mut a = App {
             s: Side::new(start, pick, first),
             other: None,
@@ -1288,6 +1313,8 @@ impl App {
                 }
             }
             Msg::Update(v, sum) => self.update = Some((v, sum)),
+            #[cfg(target_os = "linux")]
+            Msg::Net(a, r, tab) => self.connected(a, r, tab),
             Msg::Dirs(d, l) => {
                 if d == self.dirs.0 {
                     self.dirs.1 = l;
@@ -1540,6 +1567,10 @@ impl App {
 
     fn typed_path(&mut self, t: &str) {
         let t = t.trim().trim_matches('"');
+        #[cfg(target_os = "linux")]
+        if let Some(a) = plat::net::address(t).filter(|_| t.contains("://") || t.starts_with("\\\\")) {
+            return self.connect(a, None, false, false);
+        }
         if t.contains("://") && !t.starts_with("file://") {
             if let Err(e) = plat::open_address(t) {
                 self.say(e);
@@ -1585,9 +1616,75 @@ impl App {
         self.dialog = Some(Dialog::Info(Info { e, many: list.len(), sum, stop, rights, check: None }));
     }
 
+    /// Opens an address on another thread; `heard` gets the answer.
+    #[cfg(target_os = "linux")]
+    fn connect(&mut self, a: String, login: Option<plat::net::Login>, trust: bool, tab: bool) {
+        self.say(format!("Opening {}...", plat::net::name(&a)));
+        let tell = self.teller();
+        std::thread::spawn(move || {
+            let r = plat::net::connect(&a, login.as_ref(), trust);
+            tell(Msg::Net(a, r, tab));
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    fn connected(&mut self, a: String, r: plat::net::Answer, tab: bool) {
+        use plat::net::Answer::*;
+        // the dialog may have been closed meanwhile: then only a success counts
+        let open = matches!(&self.dialog, Some(Dialog::Net(_)));
+        let mut n = match self.dialog.take() {
+            Some(Dialog::Net(n)) => n,
+            other => {
+                self.dialog = other;
+                Net { address: a.clone(), tab, ..Net::default() }
+            }
+        };
+        n.busy = false;
+        match r {
+            Open(p, full) => {
+                self.message = None;
+                let phone = plat::net::phone(&p);
+                if !phone && !self.prefs.net.contains(&full) {
+                    // the same place without a name, or with another one
+                    let bare = |a: &str| a.split_once("://").map(|(k, r)| (k.to_string(), r.split_once('@').map_or(r, |x| x.1).to_string()));
+                    self.prefs.net.retain(|x| bare(x) != bare(&full));
+                    self.prefs.net.push(full);
+                    plat::net::keep(&self.prefs.net);
+                }
+                if phone && std::fs::read_dir(&p).is_ok_and(|mut d| d.next().is_none()) {
+                    self.say("The phone shows nothing yet. Unlock it and allow the access, or choose \"File transfer\" in its USB message.");
+                }
+                if tab { self.new_tab(Place::Dir(p)) } else { self.go(Place::Dir(p)) }
+                let tell = self.teller();
+                std::thread::spawn(move || tell(Msg::Drives(plat::drives())));
+                return;
+            }
+            Failed(e) if !open => return self.say(e),
+            Failed(e) => n.say = e,
+            Login(wrong) => {
+                (n.ask, n.ready) = (true, false);
+                n.say = if wrong { "The name or the password is wrong.".into() } else { String::new() };
+                if let Some((u, _)) = a.split_once("://").and_then(|x| x.1.split_once('@')).filter(|_| n.login.user.is_empty()) {
+                    n.login.user = plat::decode(u).to_string_lossy().into_owned();
+                }
+            }
+            Trust(q) => (n.trust, n.say) = (true, q),
+            Shares(l) => (n.shares, n.say) = (l, String::new()),
+        }
+        self.message = None;
+        n.address = a;
+        if self.dialog.is_none() {
+            self.dialog = Some(Dialog::Net(n));
+        }
+    }
+
     fn open_drive(&mut self, d: &Drive, tab: bool) {
         if let Some(p) = &d.at {
             return if tab { self.new_tab(Place::Dir(p.clone())) } else { self.go(Place::Dir(p.clone())) };
+        }
+        #[cfg(target_os = "linux")]
+        if d.what != plat::What::Disk {
+            return self.connect(d.id.clone(), None, false, tab);
         }
         self.say(format!("Opening {}...", d.name));
         let (tell, id) = (self.teller(), d.id.clone());
@@ -1612,14 +1709,14 @@ impl App {
                 }
             });
         }
-        self.say(format!("Finishing {}, don't unplug it yet...", d.name));
+        self.say(if d.what == plat::What::Net { format!("Closing {}...", d.name) } else { format!("Finishing {}, don't unplug it yet...", d.name) });
         let tell = self.teller();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
             let r = plat::eject(&d);
             tell(Msg::Drives(plat::drives()));
             tell(Msg::Say(match r {
-                Ok(()) if d.removable => format!("{} can be unplugged now", d.name),
+                Ok(()) if d.removable && d.what != plat::What::Net => format!("{} can be unplugged now", d.name),
                 Ok(()) => format!("{} is closed", d.name),
                 Err(e) => e,
             }));
@@ -1661,8 +1758,40 @@ impl App {
                 self.prefs.pins.retain(|x| *x != p);
             }
             rail_title(ui, "Drives");
-            for d in self.drives.clone() {
-                self.rail_drive(ui, &d);
+            for d in self.drives.clone().iter().filter(|d| d.what != plat::What::Net) {
+                self.rail_drive(ui, d);
+            }
+            #[cfg(target_os = "linux")]
+            if plat::net::there() {
+                rail_title(ui, "Network");
+                let mut gone = None;
+                for d in self.drives.clone().iter().filter(|d| d.what == plat::What::Net) {
+                    self.rail_drive(ui, d).context_menu(|ui| {
+                        if d.at.is_some() && ui.button("Close").clicked() {
+                            self.eject(d.clone());
+                        }
+                        if ui.button("Remove from here").clicked() {
+                            gone = Some(d.clone());
+                        }
+                    });
+                }
+                if let Some(d) = gone {
+                    self.prefs.net.retain(|a| *a != d.id);
+                    plat::net::keep(&self.prefs.net);
+                    self.drives.retain(|x| x.id != d.id);
+                    let id = d.id.clone();
+                    std::thread::spawn(move || plat::net::forget(&id));
+                    if d.at.is_some() {
+                        self.eject(d);
+                    }
+                }
+                let (r, resp) = rail_row(ui, 32.0);
+                rail_paint(ui, r, false, resp.hovered());
+                icons::glyph(ui.painter(), Glyph::Plus, pos2(r.left() + 26.0, r.center().y), DIM);
+                line_text(ui, pos2(r.left() + 46.0, r.center().y), r.width() - 56.0, "Connect...", 14.0, DIM);
+                if resp.clicked() {
+                    self.dialog = Some(Dialog::Net(Net::default()));
+                }
             }
             ui.add_space(10.0);
             let on = self.tab().place == Place::Trash;
@@ -1714,14 +1843,19 @@ impl App {
         resp
     }
 
-    fn rail_drive(&mut self, ui: &mut Ui, d: &Drive) {
+    fn rail_drive(&mut self, ui: &mut Ui, d: &Drive) -> egui::Response {
         let on = d.at.as_deref().is_some_and(|a| self.tab().place.dir() == Some(a));
         let (r, resp) = rail_row(ui, if d.at.is_some() { 46.0 } else { 32.0 });
         let target = d.at.as_deref().is_some_and(|a| self.drop_target(r, a));
         rail_paint(ui, r, on, resp.hovered() || target);
         let y = if d.at.is_some() { r.top() + 15.0 } else { r.center().y };
         let can_eject = d.at.is_some() && d.at.as_deref() != Some(&plat::computer()) && (d.removable || !cfg!(windows));
-        icons::glyph(ui.painter(), if d.removable { Glyph::Stick } else { Glyph::Drive }, pos2(r.left() + 26.0, y + 1.0), if on { ACCENT } else { DIM });
+        icons::glyph(ui.painter(), match d.what {
+            plat::What::Net => Glyph::Net,
+            plat::What::Phone => Glyph::Phone,
+            _ if d.removable => Glyph::Stick,
+            _ => Glyph::Drive,
+        }, pos2(r.left() + 26.0, y + 1.0), if on { ACCENT } else { DIM });
         line_text(ui, pos2(r.left() + 46.0, y), r.width() - if can_eject { 84.0 } else { 58.0 }, &d.name, 14.0, if d.at.is_some() { TEXT } else { DIM });
         if d.at.is_some() && d.total > 0 {
             let bar = Rect::from_min_size(pos2(r.left() + 46.0, r.top() + 27.0), vec2(r.width() - 62.0, 4.0));
@@ -1734,7 +1868,7 @@ impl App {
         let mut eject = false;
         if can_eject {
             let b = Rect::from_center_size(pos2(r.right() - 22.0, y), vec2(24.0, 24.0));
-            let br = ui.interact(b, ui.scope_id().with(("eject", &d.id)), Sense::click()).on_hover_text(if d.removable { "Finish, so it can be unplugged" } else { "Close this drive" });
+            let br = ui.interact(b, ui.scope_id().with(("eject", &d.id)), Sense::click()).on_hover_text(if d.removable && d.what != plat::What::Net { "Finish, so it can be unplugged" } else { "Close this drive" });
             icons::glyph(ui.painter(), Glyph::Eject, b.center(), if br.hovered() { TEXT } else { DIM });
             eject = br.clicked();
         }
@@ -1743,6 +1877,7 @@ impl App {
         } else if resp.clicked() || resp.middle_clicked() {
             self.open_drive(d, resp.middle_clicked());
         }
+        resp
     }
 
     // ------------------------------------------------------------ the top
@@ -1954,6 +2089,11 @@ impl App {
         if let Some(d) = self.dir() {
             let mut p = Some(d.as_path());
             while let Some(x) = p {
+                #[cfg(target_os = "linux")]
+                if let Some(n) = plat::net::title(x) {
+                    parts.push((n, x.to_path_buf()));
+                    break;
+                }
                 let root = x.parent().is_none();
                 let name = if x == plat::home() { "Home".into() } else if root { self.drives.first().filter(|_| !cfg!(windows)).map_or_else(|| ops::name_of(x), |d| d.name.clone()) } else { ops::name_of(x) };
                 parts.push((name, x.to_path_buf()));
@@ -2662,6 +2802,8 @@ impl App {
             Dialog::New { .. } => "New text file",
             Dialog::Names { .. } => "Rename all of them",
             Dialog::Info(_) => "Properties",
+            #[cfg(target_os = "linux")]
+            Dialog::Net(_) => "Connect to a network drive",
         };
         // the rest of the window rests meanwhile
         let screen = ctx.content_rect();
@@ -2763,6 +2905,76 @@ impl App {
                     }
                     _ => true,
                 }
+            }
+            #[cfg(target_os = "linux")]
+            Dialog::Net(n) => {
+                let (dim, first) = (|t: &str| RichText::new(t).color(DIM), !std::mem::replace(&mut n.ready, true));
+                let field = |ui: &mut Ui, t: &mut String, hint: &str, secret: bool| ui.add(egui::TextEdit::singleline(t).hint_text(hint).password(secret).desired_width(f32::INFINITY));
+                let mut go = None;
+                if !n.shares.is_empty() {
+                    ui.label(format!("Which folder on {}?", plat::net::name(&n.address)));
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for s in &n.shares {
+                            if ui.add_sized([ui.available_width(), 28.0], egui::Button::new(s)).clicked() {
+                                go = plat::net::address(&format!("{}{}", n.address, s.replace('%', "%25")));
+                            }
+                        }
+                    });
+                } else if n.trust && !n.ask && !n.say.is_empty() {
+                    ui.label("This PC sees this server for the first time. Go on only if you know it:");
+                    ui.label(dim(&n.say));
+                } else {
+                    ui.label("Address");
+                    let e = ui.add_enabled_ui(!n.busy && !n.ask, |ui| field(ui, &mut n.address, "nas/Films  or  sftp://pc", false)).inner;
+                    if !n.ask {
+                        ui.label(dim("The name of the NAS or PC is enough, then its folders are shown."));
+                        if first {
+                            e.request_focus();
+                        }
+                    } else {
+                        ui.add_space(4.0);
+                        ui.label("User name");
+                        let e = field(ui, &mut n.login.user, "", false);
+                        ui.label("Password");
+                        let p = field(ui, &mut n.login.password, "", true);
+                        if first {
+                            if n.login.user.is_empty() { e.request_focus() } else { p.request_focus() }
+                        }
+                        ui.checkbox(&mut n.login.keep, "Remember the password (in the system's password store)");
+                    }
+                    if !n.say.is_empty() {
+                        ui.colored_label(Color32::from_rgb(0xFF, 0x8A, 0x7A), &n.say);
+                    }
+                }
+                ui.add_space(4.0);
+                if n.busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Connecting...");
+                    });
+                    return !(ui.button("Cancel").clicked() || esc);
+                }
+                if !n.shares.is_empty() && go.is_none() {
+                    return !(ui.button("Cancel").clicked() || esc);
+                }
+                match if go.is_some() { None } else { yes_no(ui, "Connect", esc) } {
+                    Some(false) => return false,
+                    a if (a.is_some() || enter) && go.is_none() => match plat::net::address(&n.address) {
+                        Some(a) if !n.ask || !n.login.user.trim().is_empty() => go = Some(a),
+                        Some(_) => n.say = "Type a user name.".into(),
+                        None => n.say = "That is no address. Examples: nas, nas/Films, sftp://name@pc".into(),
+                    },
+                    _ => {}
+                }
+                if let Some(a) = go {
+                    n.busy = true;
+                    n.shares.clear();
+                    n.say.clear();
+                    n.address = a.clone();
+                    self.connect(a, n.ask.then(|| n.login.clone()), n.trust, n.tab);
+                }
+                true
             }
             Dialog::Run(p) => {
                 ui.label(RichText::new(ops::name_of(p)).strong());

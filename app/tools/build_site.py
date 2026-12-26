@@ -167,6 +167,7 @@ FEATURES = [
     ("Two folders side by side", "F3 splits the window. Drag files from one side to the other."),
     ("Previews", "Pictures and videos show what is inside, from small to very large (Ctrl and the mouse wheel)."),
     ("Search that starts when you type", "Just type. It looks in this folder and in everything below it."),
+    ("Network drives and phones on Linux", "Connect to a NAS, a shared Windows folder, SSH, FTP or WebDAV; the drive stays in the list on the left. Phones connected by cable show up there too. On Windows, shared folders work like any folder."),
     ("Zip built in", "Open a zip file like a folder and take out what you need, put files in or delete them. Unpack zip, 7z, rar and tar files, also with a password, and make new zip files."),
     ("Safe copying", "Speed and time left, and Stop at any moment. A half copied file never takes the real name, and nothing is replaced without asking."),
     ("Rename many at once", "Select them, press F2, type one name: Clip 1, Clip 2, Clip 3."),
@@ -219,7 +220,7 @@ def features():
 <h2>List view</h2>
 <img class="shot wide" src="/assets/list.png" width="1180" height="740" loading="lazy" alt="Floppa Files in list view with date, kind and size">
 <h2>Not in this version yet</h2>
-{ticks([("Network drives on Linux", "Addresses like smb:// open in the system's own file manager. On Windows, shared folders work."), ("Phones", "Phones connected by cable don't show up."), ("Changing a zip file", "You can look into it and take files out, but not put new ones in. 7z and rar files are unpacked as a whole.")])}
+{ticks([("Phones on Windows", "Phones connected by cable don't show up there yet. On Linux they do."), ("Looking into 7z and rar files", "They are unpacked as a whole. Zip files open like folders."), ("Search inside files", "The search finds names, not text in files.")])}
 </div>"""
     page("/features/", "Features – Floppa Files", "What Floppa Files does on Windows and Linux, and what the first version does not have yet.", main, crumb="Features")
 
@@ -243,7 +244,7 @@ def patch_notes():
 
 def privacy():
     main = f"""<div class="wrap narrow prose"><h1>Privacy</h1>
-<h2>The app</h2><p>It shows and changes the files you tell it to. It stores its settings on your computer, and on Linux small previews in the folder all programs share for that. It goes online for one thing: once a day it asks this website if there is a newer version (also when you click Check for updates), and downloads it only when you click Update. You can switch that off in its menu. On FloppaOS the system updates it, so it only asks when you click Check for updates.</p>
+<h2>The app</h2><p>It shows and changes the files you tell it to. It stores its settings on your computer, and on Linux small previews in the folder all programs share for that. It connects to network drives only when you enter their address, and hands passwords to your system's password store only if you tick that. Apart from that it goes online for one thing: once a day it asks this website if there is a newer version (also when you click Check for updates), and downloads it only when you click Update. You can switch that off in its menu. On FloppaOS the system updates it, so it only asks when you click Check for updates.</p>
 <h2>This website</h2><p>No cookies, no analytics, no ads. Cloudflare Pages hosts it and processes your IP address to deliver the pages (<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare privacy policy</a>).</p>
 <p>Responsible: KianFloppa, see the <a href="{IMPRINT}" rel="noopener">legal imprint</a>.</p></div>"""
     page("/privacy/", "Privacy policy – Floppa Files", "Privacy policy of Floppa Files and its website: no cookies, no tracking, and the app only looks for updates.", main, crumb="Privacy")

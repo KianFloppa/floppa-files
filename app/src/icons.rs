@@ -20,6 +20,8 @@ pub enum Glyph {
     Trash,
     Drive,
     Stick,
+    Phone,
+    Net,
     Eject,
     Back,
     Forward,
@@ -102,6 +104,15 @@ pub fn glyph(p: &Painter, g: Glyph, c: Pos2, col: Color32) {
         Glyph::Stick => {
             rect(-3.5, -2.5, 7.0, 9.5, 1.5);
             rect(-2.0, -7.0, 4.0, 4.5, 0.5);
+        }
+        Glyph::Phone => {
+            rect(-4.0, -7.0, 8.0, 14.0, 1.5);
+            line((-1.0, 4.5), (1.0, 4.5));
+        }
+        Glyph::Net => {
+            rect(-4.5, -6.5, 9.0, 6.0, 1.0);
+            line((0.0, -0.5), (0.0, 4.5));
+            line((-6.5, 4.5), (6.5, 4.5));
         }
         Glyph::Eject => {
             path(&[(-5.0, 1.0), (0.0, -5.0), (5.0, 1.0)], true);

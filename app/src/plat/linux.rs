@@ -3,6 +3,9 @@
 #[path = "wl.rs"]
 pub mod wl;
 
+#[path = "net.rs"]
+pub mod net;
+
 use super::{Drive, Program, Trashed};
 use std::collections::HashMap;
 use std::ffi::{CString, OsString};
@@ -191,6 +194,9 @@ fn trash_one(p: &Path) -> Result<(), String> {
 }
 
 pub fn trash(list: &[PathBuf]) -> Result<(), String> {
+    if list.iter().any(|p| net::of(p).is_some()) {
+        return Err("network drives and phones have none".into());
+    }
     for p in list {
         trash_one(p).map_err(|e| format!("{}: {e}", crate::ops::name_of(p)))?;
     }
@@ -301,7 +307,7 @@ fn drives_from(text: &str, udev: &dyn Fn(&str) -> String) -> Vec<Drive> {
         };
         let at = if root { Some(PathBuf::from("/")) } else { at.iter().min_by_key(|m| m.len()).map(PathBuf::from) };
         let removable = !root && (g("RM") == "1" || g("HOTPLUG") == "1");
-        let d = Drive { name, at, id: g("NAME").into(), free: 0, total, removable };
+        let d = Drive { name, at, id: g("NAME").into(), free: 0, total, removable, ..Drive::default() };
         if root {
             out.insert(0, d);
         } else {
@@ -327,6 +333,7 @@ pub fn drives() -> Vec<Drive> {
             (d.free, d.total) = (free, all);
         }
     }
+    list.extend(net::drives());
     list
 }
 
@@ -352,6 +359,9 @@ pub fn mount(id: &str) -> Result<PathBuf, String> {
 }
 
 pub fn eject(d: &Drive) -> Result<(), String> {
+    if d.what != super::What::Disk {
+        return net::close(&d.id);
+    }
     if d.at.is_some() {
         udisks(&["unmount", "-b", &d.id])?;
     }
@@ -573,7 +583,8 @@ pub fn typed(t: &str) -> Option<PathBuf> {
 }
 
 pub fn same_drive(a: &Path, b: &Path) -> bool {
-    matches!((fs::symlink_metadata(a), fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev())
+    // all network drives look like one to the system
+    net::of(a) == net::of(b) && matches!((fs::symlink_metadata(a), fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev())
 }
 
 /// Where the mouse is while another program drags over the window; the window toolkit knows it here.
@@ -586,7 +597,8 @@ pub fn pointer(_: &eframe::egui::Context) -> Option<eframe::egui::Pos2> {
 pub fn thread_start() {}
 
 pub fn wants_thumb(e: &crate::fsx::Entry) -> bool {
-    matches!(e.kind, crate::fsx::Kind::Picture | crate::fsx::Kind::Video)
+    // a preview would fetch the whole file from the phone
+    matches!(e.kind, crate::fsx::Kind::Picture | crate::fsx::Kind::Video) && !net::phone(&e.path)
 }
 
 pub fn thumb(p: &Path, time: i64) -> Option<image::RgbaImage> {
@@ -724,6 +736,10 @@ pub fn drives_mark() -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     fs::read_to_string("/proc/self/mounts").unwrap_or_default().hash(&mut h);
     fs::read_to_string("/proc/partitions").unwrap_or_default().hash(&mut h);
+    // phones: something plugged into a USB port
+    for bus in fs::read_dir("/dev/bus/usb").into_iter().flatten().flatten() {
+        fs::read_dir(bus.path()).map_or(0, Iterator::count).hash(&mut h);
+    }
     h.finish()
 }
 

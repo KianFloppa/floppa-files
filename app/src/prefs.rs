@@ -12,6 +12,8 @@ pub struct Prefs {
     pub desc: bool,
     pub hidden: bool,
     pub pins: Vec<PathBuf>,
+    /// network drives, as addresses without a password
+    pub net: Vec<String>,
     pub width: f32,
     pub height: f32,
     /// look for a newer version, and on which day (since 1970) that was last
@@ -23,7 +25,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { grid: true, zoom: 88.0, sort: Sort::Name, desc: false, hidden: false, pins: vec![], width: 1180.0, height: 740.0, updates: true, looked: 0, version: String::new() }
+        Prefs { grid: true, zoom: 88.0, sort: Sort::Name, desc: false, hidden: false, pins: vec![], net: vec![], width: 1180.0, height: 740.0, updates: true, looked: 0, version: String::new() }
     }
 }
 
@@ -38,6 +40,9 @@ impl Prefs {
             if let Some(s) = p.to_str().filter(|s| !s.contains('\n')) {
                 t += &format!("pin={s}\n");
             }
+        }
+        for a in self.net.iter().filter(|a| !a.contains('\n')) {
+            t += &format!("net={a}\n");
         }
         t
     }
@@ -56,6 +61,7 @@ impl Prefs {
                 "updates" => p.updates = v == "true",
                 "looked" => p.looked = v.parse().unwrap_or(0),
                 "version" => p.version = v.into(),
+                "net" => p.net.push(v.into()),
                 "pin" => p.pins.push(v.into()),
                 _ => {}
             }
@@ -79,7 +85,7 @@ mod tests {
     use super::*;
     #[test]
     fn survive_a_restart_and_a_damaged_file() {
-        let p = Prefs { grid: false, zoom: 120.0, sort: Sort::Size, desc: true, hidden: true, pins: vec!["/a=b".into(), "/ä c".into()], width: 900.0, height: 600.0, updates: false, looked: 20000, version: "1.2.3".into() };
+        let p = Prefs { grid: false, zoom: 120.0, sort: Sort::Size, desc: true, hidden: true, pins: vec!["/a=b".into(), "/ä c".into()], net: vec!["smb://a@b/c%20d".into()], width: 900.0, height: 600.0, updates: false, looked: 20000, version: "1.2.3".into() };
         assert_eq!(Prefs::read(&p.write()), p);
         assert_eq!(Prefs::read("zoom=NaN\nwidth=1\nsort=x\nblah"), Prefs::default());
     }
