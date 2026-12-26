@@ -1,13 +1,13 @@
 {
-  "version": "0.1.7",
-  "notes": "Search by kind, size and date, and inside text and Office files (the funnel next to the search). Preview of the selected file with Alt+P.",
+  "version": "0.1.8",
+  "notes": "Double-clicking a zip file in another program, like the browser, opens it right here. On Linux, 7z and rar files with a password can be unpacked too.",
   "date": "2026-12-26",
   "windows": {
     "file": "FloppaFiles.exe",
-    "sha256": "868b0696147068fb5ed95698179a2e9a38444a8de8487883a167d8be7641133b"
+    "sha256": "c1bab33919f172b1fe0b7d6dfe89170bbf4317ec7e20663b99d083a9e9fee4b5"
   },
   "linux": {
     "file": "floppa-files-linux-x86_64",
-    "sha256": "679cb08e93f225da7d14e80069624f396272c7dd03dbde62c16e29d0ecbe9742"
+    "sha256": "c155d2ab5517e58674d122615787b2be532579e1d281ee977723cc26a56df035"
   }
 }
