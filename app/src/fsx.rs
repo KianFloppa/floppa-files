@@ -179,12 +179,76 @@ pub fn natural(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// What a search leaves out, next to the words
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Filter {
+    pub kind: Option<Kind>,
+    /// at least this many bytes
+    pub size: u64,
+    /// changed after this many days ago; 0 = any time
+    pub days: i64,
+    /// looks for the words inside files as well
+    pub inside: bool,
+}
+
+impl Filter {
+    /// Something to look for even without words
+    pub fn on(&self) -> bool {
+        self.kind.is_some() || self.size > 0 || self.days > 0
+    }
+    fn fits(&self, e: &Entry, now: i64) -> bool {
+        // text and documents are the same thing to most people
+        self.kind.is_none_or(|k| e.kind == k || k == Kind::Document && e.kind == Kind::Text)
+            && (self.size == 0 || !e.dir && e.size >= self.size)
+            && (self.days == 0 || !e.dir && e.time >= now - self.days * 86400)
+    }
+}
+
+/// Are all the words (small letters) in this file? Text files up to 32 MB, and Word, Excel, PowerPoint and LibreOffice files.
+fn inside(p: &Path, name: &str, size: u64, want: &[String]) -> bool {
+    use std::io::Read;
+    if size == 0 || size > 32 << 20 {
+        return false;
+    }
+    let mut text = Vec::new();
+    if matches!(ext(name).as_str(), "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp") {
+        let Some(mut z) = std::fs::File::open(p).ok().and_then(|f| zip::ZipArchive::new(f).ok()) else { return false };
+        for i in 0..z.len() {
+            let Ok(f) = z.by_index(i) else { continue };
+            let n = f.name().map(|n| n.to_string()).unwrap_or_default();
+            if n.ends_with(".xml") && (n == "content.xml" || n.contains("document") || n.contains("sharedStrings") || n.contains("slides/")) {
+                let _ = f.take(32 << 20).read_to_end(&mut text);
+            }
+        }
+        // without the <marks>; a word can have some in its middle
+        let mut mark = false;
+        text.retain(|b| match b {
+            b'<' => { mark = true; false }
+            b'>' => { mark = false; false }
+            _ => !mark,
+        });
+    } else {
+        let Ok(mut f) = std::fs::File::open(p) else { return false };
+        let mut first = [0u8; 4096];
+        let n = f.read(&mut first).unwrap_or(0);
+        // pictures, programs and the like have zeros in them, text never does
+        if first[..n].contains(&0) {
+            return false;
+        }
+        text.extend_from_slice(&first[..n]);
+        let _ = f.read_to_end(&mut text);
+    }
+    let low = String::from_utf8_lossy(&text).to_lowercase();
+    want.iter().all(|w| low.contains(w))
+}
+
 /// Goes through all folders below. `found` gets results in portions and says if it should go on.
-pub fn search(root: &Path, words: &str, hidden: bool, found: &mut dyn FnMut(Vec<Entry>) -> bool) {
+pub fn search(root: &Path, words: &str, only: Filter, hidden: bool, found: &mut dyn FnMut(Vec<Entry>) -> bool) {
     let want: Vec<String> = words.to_lowercase().split_whitespace().map(String::from).collect();
     let mut todo = std::collections::VecDeque::from([root.to_path_buf()]);
     let (mut batch, mut count) = (Vec::new(), 0);
     let mut last = std::time::Instant::now();
+    let today = now();
     while let Some(dir) = todo.pop_front() {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let Ok(m) = e.metadata() else { continue };
@@ -196,17 +260,21 @@ pub fn search(root: &Path, words: &str, hidden: bool, found: &mut dyn FnMut(Vec<
                 todo.push_back(e.path());
             }
             let low = name.to_lowercase();
-            if want.iter().all(|w| low.contains(w)) {
-                let mut x = Entry::new(e.path(), name, &m);
+            let named = want.iter().all(|w| low.contains(w));
+            if !named && !(only.inside && m.is_file()) {
+                continue;
+            }
+            let mut x = Entry::new(e.path(), name, &m);
+            if only.fits(&x, today) && (named || inside(&x.path, &x.name, x.size, &want)) {
                 x.place = dir.strip_prefix(root).unwrap_or(&dir).to_string_lossy().into_owned();
                 batch.push(x);
                 count += 1;
             }
-        }
-        if last.elapsed().as_millis() > 120 {
-            last = std::time::Instant::now();
-            if !found(std::mem::take(&mut batch)) {
-                return;
+            if last.elapsed().as_millis() > 120 {
+                last = std::time::Instant::now();
+                if !found(std::mem::take(&mut batch)) {
+                    return;
+                }
             }
         }
         if count > 5000 {
@@ -285,11 +353,43 @@ mod tests {
         d.put("clip final.txt", "");
         d.put("other.txt", "");
         let mut got = vec![];
-        search(&d.0, "final CLIP", false, &mut |b| {
+        search(&d.0, "final CLIP", Filter::default(), false, &mut |b| {
             got.extend(b);
             true
         });
         got.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(got.iter().map(|e| (e.name.as_str(), e.place.replace('\\', "/"))).collect::<Vec<_>>(), [("Final Clip.mp4", "a/b".to_string()), ("clip final.txt", String::new())]);
+    }
+
+    #[test]
+    fn searching_by_size_date_kind_and_inside() {
+        let d = Dir::new("filter");
+        d.put("big.mp4", &"x".repeat(3000));
+        d.put("notes.txt", "Buy MILK and bread");
+        d.put("sub/letter.md", "milk is out");
+        d.put("raw.bin", "milk\0milk");
+        let f = std::fs::File::create(d.0.join("cv.docx")).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, b"<w:t>oat mi</w:t><w:t>lk</w:t>").unwrap();
+        z.finish().unwrap();
+        let look = |words: &str, only: Filter| {
+            let mut got = vec![];
+            search(&d.0, words, only, false, &mut |b| {
+                got.extend(b.into_iter().map(|e| e.name));
+                true
+            });
+            got.sort();
+            got
+        };
+        let f = Filter::default();
+        assert_eq!(look("milk", f), Vec::<String>::new());
+        assert_eq!(look("milk", Filter { inside: true, ..f }), ["cv.docx", "letter.md", "notes.txt"]);
+        assert_eq!(look("milk bread", Filter { inside: true, ..f }), ["notes.txt"]);
+        assert_eq!(look("", Filter { size: 2000, ..f }), ["big.mp4"]);
+        assert_eq!(look("", Filter { kind: Some(Kind::Document), ..f }), ["cv.docx", "letter.md", "notes.txt"]);
+        assert_eq!(look("", Filter { days: 1, kind: Some(Kind::Video), ..f }), ["big.mp4"]);
+        std::fs::File::options().write(true).open(d.0.join("big.mp4")).unwrap().set_modified(SystemTime::now() - std::time::Duration::from_secs(9 * 86400)).unwrap();
+        assert!(look("big", Filter { days: 7, ..f }).is_empty() && look("big", Filter { days: 30, ..f }).len() == 1);
     }
 }

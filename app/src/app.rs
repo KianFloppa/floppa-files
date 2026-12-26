@@ -85,6 +85,7 @@ impl Side {
             anchor: None,
             search: String::new(),
             searched: String::new(),
+            only: Default::default(),
             search_since: None,
             searching: false,
             find: Arc::default(),
@@ -111,6 +112,8 @@ fn next() -> u64 {
 
 /// From the threads that work to the window.
 enum Msg {
+    /// the inside of a file for the preview
+    Peek(PathBuf, i64, Peek),
     Listed(u64, Result<Vec<Entry>, String>, Vec<Trashed>),
     Found(u64, Vec<Entry>, bool),
     Changed(u64),
@@ -237,6 +240,8 @@ struct Side {
     anchor: Option<usize>,
     search: String,
     searched: String,
+    /// size, date and kind for the search
+    only: fsx::Filter,
     search_since: Option<Instant>,
     searching: bool,
     find: Arc<AtomicU64>,
@@ -251,6 +256,42 @@ struct Side {
     /// (columns, cell) of the last frame, for the arrow keys
     columns: usize,
     page: usize,
+}
+
+impl Side {
+    /// The list shows what a search found, not the folder
+    fn looking(&self) -> bool {
+        !self.search.is_empty() || self.only.on()
+    }
+}
+
+/// What the preview shows of a file
+enum Peek {
+    Wait,
+    None,
+    /// with the size of the real picture
+    Picture(egui::ColorImage, (u32, u32)),
+    Shown(egui::TextureHandle, (u32, u32)),
+    Text(String),
+}
+
+/// The picture or the beginning of a text
+fn peek(p: &Path) -> Peek {
+    use std::io::Read;
+    if fsx::kind(&ops::name_of(p)) == Kind::Picture {
+        let size = image::ImageReader::open(p).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok());
+        return match (size, crate::thumbs::picture_of(p, 1400)) {
+            (Some(s), Some(i)) => Peek::Picture(crate::thumbs::to_image(&i), s),
+            _ => Peek::None,
+        };
+    }
+    let mut b = Vec::new();
+    let read = std::fs::File::open(p).and_then(|f| f.take(24 << 10).read_to_end(&mut b));
+    if read.is_err() || b.is_empty() || b.contains(&0) {
+        return Peek::None;
+    }
+    let t = String::from_utf8_lossy(&b);
+    Peek::Text(t.lines().take(300).map(|l| l.chars().take(300).collect::<String>().replace('\t', "    ")).collect::<Vec<_>>().join("\n"))
 }
 
 pub struct App {
@@ -287,6 +328,7 @@ pub struct App {
     /// what the last check for updates said
     checked: Option<(String, Color32)>,
     thumbs: Thumbs,
+    peek: Option<(PathBuf, i64, Peek)>,
     programs: Option<(PathBuf, Vec<Program>)>,
     held: Option<Held>,
     /// files from another program over the window
@@ -406,6 +448,7 @@ impl App {
             right: false,
             halves: [Rect::NOTHING; 2],
             thumbs: Thumbs::new(&ctx),
+            peek: None,
             ctx,
             send,
             recv,
@@ -638,7 +681,7 @@ impl App {
 
     fn refilter(&mut self) {
         let words: Vec<String> = self.s.search.to_lowercase().split_whitespace().map(String::from).collect();
-        if words.is_empty() || self.dir().is_none() {
+        if !self.s.looking() || self.dir().is_none() {
             let hidden = self.prefs.hidden;
             self.s.shown = self.s.all.iter().filter(|e| (hidden || !e.hidden) && e.has(&words)).cloned().collect();
         }
@@ -666,7 +709,7 @@ impl App {
                 self.s.error = Some(e);
             }
         }
-        if self.s.search.is_empty() || self.dir().is_none() {
+        if !self.s.looking() || self.dir().is_none() {
             self.s.shown.clear();
             self.refilter();
         }
@@ -690,6 +733,7 @@ impl App {
     fn stop_search(&mut self) {
         self.s.find.store(next(), Relaxed);
         self.s.search.clear();
+        self.s.only = Default::default();
         self.s.searched.clear();
         self.s.search_since = None;
         self.s.searching = false;
@@ -704,15 +748,15 @@ impl App {
         self.s.tabs[cur].scroll = 0.0;
         self.s.shown.clear();
         let words = self.s.search.trim().to_string();
-        let Some(dir) = self.dir().filter(|_| !words.is_empty()) else {
+        let Some(dir) = self.dir().filter(|_| !words.is_empty() || self.s.only.on()) else {
             self.s.searching = false;
             self.refilter();
             return;
         };
         self.s.searching = true;
-        let (tell, find, hidden) = (self.teller(), self.s.find.clone(), self.prefs.hidden);
+        let (tell, find, hidden, only) = (self.teller(), self.s.find.clone(), self.prefs.hidden, self.s.only);
         std::thread::spawn(move || {
-            fsx::search(&dir, &words, hidden, &mut |l| {
+            fsx::search(&dir, &words, only, hidden, &mut |l| {
                 let on = find.load(Relaxed) == n;
                 if on && !l.is_empty() {
                     tell(Msg::Found(n, l, false));
@@ -1083,7 +1127,7 @@ impl App {
             Ok(()) => {
                 self.did(Undo::Moved(vec![(r.path, to.clone())]));
                 self.s.pick_next = vec![to];
-                if self.s.search.is_empty() { self.load() } else { self.search_now() }
+                if !self.s.looking() { self.load() } else { self.search_now() }
             }
             Err(e) => self.say(ops::plain(&e)),
         }
@@ -1260,6 +1304,11 @@ impl App {
 
     fn heard(&mut self, m: Msg) {
         match m {
+            Msg::Peek(p, t, got) => {
+                if let Some(x) = self.peek.as_mut().filter(|x| x.0 == p && x.1 == t) {
+                    x.2 = got;
+                }
+            }
             Msg::Listed(n, r, t) => {
                 let mut got = Some((r, t));
                 self.both(|a| {
@@ -1287,7 +1336,7 @@ impl App {
                 });
             }
             Msg::Changed(id) => self.both(|a| {
-                if a.s.id == id && a.s.search.is_empty() {
+                if a.s.id == id && !a.s.looking() {
                     a.load();
                 }
             }),
@@ -1429,6 +1478,9 @@ impl App {
         if hit(Modifiers::ALT, Key::ArrowUp) {
             self.up();
         }
+        if hit(Modifiers::ALT, Key::P) {
+            self.prefs.preview = !self.prefs.preview;
+        }
         if hit(Modifiers::NONE, Key::F3) {
             self.split();
         }
@@ -1486,7 +1538,7 @@ impl App {
             self.up();
         }
         if hit(Modifiers::NONE, Key::Escape) {
-            if !self.s.search.is_empty() {
+            if self.s.looking() {
                 self.stop_search();
                 self.refilter();
             } else {
@@ -1531,7 +1583,8 @@ impl App {
         if paste {
             self.paste();
         }
-        if !typed.is_empty() {
+        // Alt with a letter is a shortcut (AltGr, which types, comes with Ctrl on Windows and without Alt on Linux)
+        if !typed.is_empty() && !ctx.input(|i| i.modifiers.alt && !i.modifiers.ctrl) {
             self.s.search += &typed;
             self.s.focus_search = true;
             self.s.search_since = Some(Instant::now());
@@ -1961,6 +2014,11 @@ impl App {
                     }
                 }
                 ui.add_space(4.0);
+                if self.dir().is_some() {
+                    let o = self.s.only;
+                    let f = tool(ui, Glyph::Filter, true, o.on() || o.inside, "Search by kind, size or date, or inside files");
+                    egui::Popup::menu(&f).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.filter_menu(ui));
+                }
                 let hint = "Search here and below";
                 let e = ui.add(egui::TextEdit::singleline(&mut self.s.search).hint_text(hint).desired_width((ui.available_width() - 200.0).clamp(100.0, if narrow { 130.0 } else { 200.0 })).margin(egui::Margin::symmetric(10, 7)));
                 if std::mem::take(&mut self.s.focus_search) {
@@ -2168,6 +2226,9 @@ impl App {
         if item(ui, if self.other.is_some() { "One folder again" } else { "Two folders side by side" }, "F3") {
             self.split();
         }
+        if item(ui, if self.prefs.preview { "Hide the preview" } else { "Preview of the selected file" }, "Alt+P") {
+            self.prefs.preview = !self.prefs.preview;
+        }
         ui.separator();
         self.sort_menu(ui);
         ui.separator();
@@ -2216,6 +2277,43 @@ impl App {
         }
     }
 
+    fn filter_menu(&mut self, ui: &mut Ui) {
+        use fsx::Kind::*;
+        let old = self.s.only;
+        let o = &mut self.s.only;
+        ui.checkbox(&mut o.inside, "Look inside files too").on_hover_text("Finds the words in text, Word, Excel, PowerPoint and LibreOffice files. Slower.");
+        ui.add_space(4.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Kind").small().color(DIM));
+                for (k, n) in [(None, "Any"), (Some(Folder), "Folders"), (Some(Picture), "Pictures"), (Some(Video), "Videos"), (Some(Music), "Music"), (Some(Document), "Documents"), (Some(Packed), "Packed files"), (Some(Program), "Programs")] {
+                    ui.radio_value(&mut o.kind, k, n);
+                }
+            });
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Size").small().color(DIM));
+                for (b, n) in [(0, "Any"), (10 << 20, "Over 10 MB"), (100 << 20, "Over 100 MB"), (1 << 30, "Over 1 GB"), (10 << 30, "Over 10 GB")] {
+                    ui.radio_value(&mut o.size, b, n);
+                }
+            });
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Changed").small().color(DIM));
+                for (d, n) in [(0, "Any time"), (1, "Last 24 hours"), (7, "Last 7 days"), (30, "Last 30 days"), (365, "Last year")] {
+                    ui.radio_value(&mut o.days, d, n);
+                }
+            });
+        });
+        ui.add_space(4.0);
+        if ui.add_enabled(*o != Default::default(), egui::Button::new("Reset")).clicked() {
+            *o = Default::default();
+        }
+        if *o != old {
+            self.search_now();
+        }
+    }
+
     fn sort_by(&mut self, s: Sort) {
         if self.prefs.sort == s {
             self.prefs.desc = !self.prefs.desc;
@@ -2243,7 +2341,7 @@ impl App {
         let width = area.width() - 10.0;
         let (cols, cell) = if grid {
             let cols = ((width / (zoom + 34.0)) as usize).max(1);
-            (cols, vec2(width / cols as f32, zoom + if self.s.search.is_empty() { 50.0 } else { 62.0 }))
+            (cols, vec2(width / cols as f32, zoom + if !self.s.looking() { 50.0 } else { 62.0 }))
         } else {
             (1, vec2(width, ROW))
         };
@@ -2319,7 +2417,7 @@ impl App {
             let text = match (&self.s.error, self.s.loading || self.s.searching) {
                 (Some(e), _) => format!("This folder can't be opened: {e}"),
                 (_, true) => String::new(),
-                _ if !self.s.search.is_empty() => "Nothing found".into(),
+                _ if self.s.looking() => "Nothing found".into(),
                 _ if self.tab().place == Place::Trash => "The trash is empty".into(),
                 _ if self.s.all.iter().any(|e| e.hidden) => "Only hidden files here".into(),
                 _ => "This folder is empty".into(),
@@ -2452,7 +2550,7 @@ impl App {
             let cut = g.elided;
             let h = g.size().y;
             ui.painter().galley(pos2(names.center().x, names.top()), g, col);
-            if (!self.s.search.is_empty() && self.dir().is_some()) || self.tab().place == Place::Trash {
+            if (self.s.looking() && self.dir().is_some()) || self.tab().place == Place::Trash {
                 centered(ui, pos2(names.center().x, names.top() + h + 5.0), names.width(), &e.place, 10.5, DIM);
             }
             if hover && cut {
@@ -2639,7 +2737,7 @@ impl App {
                     self.say(m);
                 }
             }
-            if !self.s.search.is_empty() && item(ui, "Show in its folder", "") {
+            if self.s.looking() && item(ui, "Show in its folder", "") {
                 let p = e.path.clone();
                 self.go(Place::Dir(p.parent().unwrap_or(Path::new("/")).to_path_buf()));
                 self.s.pick_next.push(p);
@@ -2765,7 +2863,7 @@ impl App {
         }
         ui.horizontal(|ui| {
             let picked = self.picked_entries();
-            let mut t = if self.s.searching { format!("{} found, still searching", self.s.shown.len()) } else { count(self.s.shown.len(), if self.s.search.is_empty() { "" } else { "found" }) };
+            let mut t = if self.s.searching { format!("{} found, still searching", self.s.shown.len()) } else { count(self.s.shown.len(), if !self.s.looking() { "" } else { "found" }) };
             if !picked.is_empty() {
                 t = format!("{} of {} selected", picked.len(), self.s.shown.len());
                 let bytes: u64 = picked.iter().map(|e| e.size).sum();
@@ -3063,7 +3161,7 @@ impl App {
                         if !done.is_empty() {
                             self.did(Undo::Moved(done));
                         }
-                        if self.s.search.is_empty() { self.load() } else { self.search_now() }
+                        if !self.s.looking() { self.load() } else { self.search_now() }
                         false
                     }
                     _ => true,
@@ -3193,6 +3291,69 @@ impl App {
 }
 
 impl App {
+    /// The selected file: its picture or first lines, and what is known about it
+    fn preview(&mut self, ui: &mut Ui) {
+        ui.set_min_size(ui.available_size());
+        let l = self.picked_entries();
+        let [e] = &l[..] else {
+            let t = if l.is_empty() { "Select a file to see it here".into() } else { format!("{} selected", l.len()) };
+            ui.painter().text(ui.max_rect().center(), Align2::CENTER_CENTER, t, FontId::proportional(13.5), DIM);
+            return;
+        };
+        let looks = !e.dir && matches!(e.kind, Kind::Picture | Kind::Text) && !matches!(self.tab().place, Place::Zip(..));
+        if looks && self.peek.as_ref().is_none_or(|p| p.0 != e.path || p.1 != e.time) {
+            self.peek = Some((e.path.clone(), e.time, Peek::Wait));
+            let (tell, p, t) = (self.teller(), e.path.clone(), e.time);
+            std::thread::spawn(move || {
+                let got = peek(&p);
+                tell(Msg::Peek(p, t, got))
+            });
+        }
+        let wide = ui.available_width();
+        let mut size = None;
+        let mut small = true;
+        if let Some((_, _, p)) = self.peek.as_mut().filter(|p| looks && p.0 == e.path) {
+            if let Peek::Picture(i, s) = p {
+                *p = Peek::Shown(ui.ctx().load_texture("preview", std::mem::take(i), egui::TextureOptions::LINEAR), *s);
+            }
+            match p {
+                Peek::Shown(t, s) => {
+                    size = Some(*s);
+                    small = false;
+                    let real = vec2(s.0 as f32, s.1 as f32) / ui.ctx().pixels_per_point();
+                    let by = (wide / real.x).min((ui.available_height() - 130.0).max(80.0) / real.y).min(1.0);
+                    ui.vertical_centered(|ui| ui.add(egui::Image::new((t.id(), real * by)).corner_radius(4.0)));
+                }
+                Peek::Text(t) => {
+                    small = false;
+                    let h = (ui.available_height() - 120.0).max(80.0);
+                    egui::ScrollArea::vertical().id_salt(&e.path).max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                        ui.add(egui::Label::new(RichText::new(t.as_str()).monospace().size(11.5)).wrap());
+                    });
+                }
+                Peek::Wait => small = false,
+                _ => {}
+            }
+        }
+        if small {
+            let side = wide.min(220.0);
+            let (r, _) = ui.allocate_exact_size(vec2(wide, side), Sense::hover());
+            self.picture(ui, e, Rect::from_center_size(r.center(), vec2(side, side)), false);
+        }
+        ui.add_space(12.0);
+        ui.add(egui::Label::new(RichText::new(&e.name).strong()).wrap());
+        ui.add_space(4.0);
+        let mut rows = vec![e.kind.word().to_string()];
+        if !e.dir {
+            rows.push(fsx::size(e.size));
+        }
+        if let Some((w, h)) = size {
+            rows.push(format!("{w} x {h}"));
+        }
+        ui.label(RichText::new(rows.join(", ")).color(DIM));
+        ui.label(RichText::new(format!("Changed: {}", fsx::date(e.time, fsx::now()))).color(DIM));
+    }
+
     fn half(&mut self, ui: &mut Ui, name: &str) {
         ui.push_id(name, |ui| {
             if self.s.tabs.len() > 1 {
@@ -3239,6 +3400,10 @@ impl eframe::App for App {
         self.target = None;
         egui::Panel::left("rail").resizable(false).exact_size(204.0).frame(egui::Frame::new().fill(RAIL)).show(root, |ui| self.rail(ui));
         egui::Panel::bottom("low").frame(egui::Frame::new().fill(RAIL).inner_margin(egui::Margin::symmetric(12, 7))).show(root, |ui| self.bottom(ui));
+        // only where there is room for it
+        if self.prefs.preview && root.available_width() > if self.other.is_some() { 1100.0 } else { 620.0 } {
+            egui::Panel::right("preview").resizable(true).default_size(320.0).size_range(220.0..=700.0).frame(egui::Frame::new().fill(RAIL).inner_margin(14.0)).show(root, |ui| self.preview(ui));
+        }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin { left: 12, right: 6, top: 8, bottom: 0 })).show(root, |ui| {
             let all = ui.available_rect_before_wrap();
             if self.other.is_none() {

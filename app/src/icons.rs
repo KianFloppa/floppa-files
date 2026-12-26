@@ -32,6 +32,7 @@ pub enum Glyph {
     List,
     NewFolder,
     More,
+    Filter,
 }
 
 /// A 16 point line drawing around `c`.
@@ -49,6 +50,7 @@ pub fn glyph(p: &Painter, g: Glyph, c: Pos2, col: Color32) {
         p.rect_stroke(Rect::from_min_size(at(x, y), vec2(w, h)), r, s, StrokeKind::Middle);
     };
     match g {
+        Glyph::Filter => path(&[(-7.0, -6.0), (7.0, -6.0), (1.8, 0.5), (1.8, 6.5), (-1.8, 4.5), (-1.8, 0.5)], true),
         Glyph::Home => {
             path(&[(-7.5, 0.0), (0.0, -7.0), (7.5, 0.0)], false);
             path(&[(-5.5, -1.5), (-5.5, 6.5), (5.5, 6.5), (5.5, -1.5)], false);

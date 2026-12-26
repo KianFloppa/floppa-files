@@ -107,6 +107,10 @@ fn make(p: &Path, time: i64) -> Option<ColorImage> {
 
 /// A picture file, small and turned the way the camera held it.
 pub fn picture(p: &Path) -> Option<image::RgbaImage> {
+    picture_of(p, SIDE)
+}
+
+pub fn picture_of(p: &Path, side: u32) -> Option<image::RgbaImage> {
     use image::ImageDecoder;
     let mut r = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?;
     let mut l = image::Limits::default();
@@ -115,8 +119,8 @@ pub fn picture(p: &Path) -> Option<image::RgbaImage> {
     let mut d = r.into_decoder().ok()?;
     let turn = d.orientation().ok()?;
     let mut i = image::DynamicImage::from_decoder(d).ok()?;
-    if i.width() > SIDE || i.height() > SIDE {
-        i = i.thumbnail(SIDE, SIDE);
+    if i.width() > side || i.height() > side {
+        i = i.thumbnail(side, side);
     }
     i.apply_orientation(turn);
     Some(i.into_rgba8())

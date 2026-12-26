@@ -168,6 +168,8 @@ FEATURES = [
     ("Two folders side by side", "F3 splits the window. Drag files from one side to the other."),
     ("Previews", "Pictures and videos show what is inside, from small to very large (Ctrl and the mouse wheel)."),
     ("Search that starts when you type", "Just type. It looks in this folder and in everything below it."),
+    ("Search by kind, size and date", "The funnel next to the search finds videos over 1 GB or files from today, and looks inside text and Office files."),
+    ("Preview", "Alt+P shows the selected picture or the first lines of a text, large, next to the list."),
     ("Network drives and phones on Linux", "Connect to a NAS, a shared Windows folder, SSH, FTP or WebDAV; the drive stays in the list on the left. Phones connected by cable show up there too. On Windows, shared folders work like any folder."),
     ("Zip built in", "Open a zip file like a folder and take out what you need, put files in or delete them. Unpack zip, 7z, rar and tar files, also with a password, and make new zip files."),
     ("Safe copying", "Speed and time left, and Stop at any moment. A half copied file never takes the real name, and nothing is replaced without asking."),
@@ -221,14 +223,14 @@ def features():
 <h2>List view</h2>
 <img class="shot wide" src="/assets/list.png" width="1180" height="740" loading="lazy" alt="Floppa Files in list view with date, kind and size">
 <h2>Not in this version yet</h2>
-{ticks([("Phones on Windows", "Phones connected by cable don't show up there yet. On Linux they do."), ("Looking into 7z and rar files", "They are unpacked as a whole. Zip files open like folders."), ("Search inside files", "The search finds names, not text in files.")])}
+{ticks([("Phones on Windows", "Phones connected by cable don't show up there yet. On Linux they do."), ("Looking into 7z and rar files", "They are unpacked as a whole. Zip files open like folders.")])}
 </div>"""
     page("/features/", "Features – Floppa Files", "What Floppa Files does on Windows and Linux, and what the first version does not have yet.", main, crumb="Features")
 
 
 KEYS = [("Just type", "Search"), ("Enter", "Open"), ("Backspace", "Up one folder"), ("Alt+Left, Alt+Right", "Back and forward (also the side buttons of your mouse)"),
         ("F2", "Rename, also several at once"), ("Delete", "Move to trash"), ("Shift+Delete", "Delete for good"), ("Ctrl+Z", "Undo"), ("Ctrl+Y", "Do it again"), ("Ctrl+Shift+T", "Bring back the closed tab"), ("Ctrl+C, Ctrl+X, Ctrl+V", "Copy, cut, paste. A copied picture becomes a file."),
-        ("Ctrl+Shift+N", "New folder"), ("Ctrl+T, Ctrl+W, Ctrl+Tab", "New tab, close tab, next tab"), ("F3", "Two folders side by side, or one again"), ("Tab", "The other side"), ("Ctrl+L", "Type a path"), ("Ctrl+H", "Show hidden files"),
+        ("Ctrl+Shift+N", "New folder"), ("Ctrl+T, Ctrl+W, Ctrl+Tab", "New tab, close tab, next tab"), ("F3", "Two folders side by side, or one again"), ("Alt+P", "Preview of the selected file"), ("Tab", "The other side"), ("Ctrl+L", "Type a path"), ("Ctrl+H", "Show hidden files"),
         ("Ctrl+1, Ctrl+2", "Pictures or list"), ("Ctrl and mouse wheel", "Bigger or smaller"), ("Middle click", "Open a folder in a new tab"), ("Alt+Enter", "Properties")]
 
 
