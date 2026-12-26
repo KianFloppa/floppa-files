@@ -14,6 +14,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use zbus::zvariant::Value;
 
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
@@ -353,9 +354,91 @@ fn udisks(args: &[&str]) -> Result<String, String> {
 }
 
 /// Opens a drive that is there but not mounted yet.
+///
+/// Windows drives need more than one try: Linux' own driver (ntfs3) refuses a drive that Windows did not close, and with
+/// "fast startup" Windows never does. ntfs-3g opens it, for looking only if Windows is asleep on it. All tries go over one
+/// connection, so the password is asked once.
 pub fn mount(id: &str) -> Result<PathBuf, String> {
-    let said = udisks(&["mount", "-b", id])?;
-    said.split_once(" at ").map(|(_, p)| PathBuf::from(p.trim().trim_end_matches('.'))).ok_or_else(|| "The drive was opened, but not found".into())
+    let bus = system().ok_or("The system service for drives (udisks2) doesn't answer")?;
+    let block = call(bus, "/org/freedesktop/UDisks2/Manager", "org.freedesktop.UDisks2.Manager", "ResolveDevice", &(HashMap::from([("path", Value::from(id))]), options(&[])))
+        .and_then(|m| m.body().deserialize::<Vec<zbus::zvariant::OwnedObjectPath>>().map_err(Refused::from))
+        .map_err(|e| e.1)?
+        .into_iter()
+        .next()
+        .ok_or("The drive is gone")?;
+    let fs = |m: &str, o: &[(&'static str, &'static str)]| call(bus, block.as_str(), "org.freedesktop.UDisks2.Filesystem", m, &(options(o),));
+    let open = |o: &[(&'static str, &'static str)]| fs("Mount", o).and_then(|m| m.body().deserialize::<String>().map_err(Refused::from)).map(PathBuf::from);
+    let ntfs = Command::new("lsblk").args(["-dno", "FSTYPE", id]).output().is_ok_and(|o| o.stdout.trim_ascii() == b"ntfs");
+    let first = open(&[]);
+    if !ntfs {
+        return first.map_err(|e| e.1);
+    }
+    let at = match first {
+        Err(e) if e.0 => return Err(e.1),
+        Err(_) => open(&[("fstype", "ntfs")]).or_else(|_| open(&[("options", "ro")])).map_err(|_| "Windows has not closed this drive. Start Windows, choose Restart there, then try again.".to_string())?,
+        Ok(p) => p,
+    };
+    // Windows would write its old state over everything changed here
+    if asleep(&at) && !read_only(&at) {
+        fs("Unmount", &[]).map_err(|e| e.1)?;
+        return open(&[("options", "ro")]).map_err(|e| e.1);
+    }
+    Ok(at)
+}
+
+/// (nobody allowed it: no use in trying again, what to tell)
+struct Refused(bool, String);
+
+impl From<zbus::Error> for Refused {
+    fn from(e: zbus::Error) -> Refused {
+        let name = if let zbus::Error::MethodError(n, _, _) = &e { n.as_str() } else { "" };
+        if name.contains("NotAuthorized") {
+            Refused(true, "Not allowed without the password".into())
+        } else {
+            Refused(name.ends_with("AlreadyMounted"), e.to_string().rsplit(": ").next().unwrap_or("").trim().to_string())
+        }
+    }
+}
+
+fn system() -> Option<&'static zbus::blocking::Connection> {
+    static BUS: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
+    BUS.get_or_init(|| zbus::blocking::Connection::system().ok()).as_ref()
+}
+
+fn options(o: &[(&'static str, &'static str)]) -> HashMap<&'static str, Value<'static>> {
+    o.iter().map(|(k, v)| (*k, Value::from(*v))).collect()
+}
+
+/// Asks udisks2, which may show the window for the password.
+fn call<B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType>(bus: &zbus::blocking::Connection, path: &str, face: &str, method: &str, body: &B) -> Result<zbus::Message, Refused> {
+    let m = zbus::Message::method_call(path, method).and_then(|m| m.destination("org.freedesktop.UDisks2")).and_then(|m| m.interface(face)).and_then(|m| m.with_flags(zbus::message::Flags::AllowInteractiveAuth)).and_then(|m| m.build(body))?;
+    let n = m.primary_header().serial_num();
+    // before sending, or a quick answer is missed
+    let answers = zbus::blocking::MessageIterator::from(bus);
+    bus.send(&m)?;
+    for a in answers {
+        let a = a?;
+        if a.header().reply_serial() == Some(n) {
+            return if a.message_type() == zbus::message::Type::Error { Err(zbus::Error::from(a).into()) } else { Ok(a) };
+        }
+    }
+    Err(Refused(true, "The system service for drives doesn't answer".into()))
+}
+
+/// Windows sleeps on this drive ("fast startup" or hibernated).
+pub fn asleep(at: &Path) -> bool {
+    let mut b = [0u8; 4];
+    fs::File::open(at.join("hiberfil.sys")).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).is_ok() && b.eq_ignore_ascii_case(b"hibr")
+}
+
+pub fn read_only(at: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(at.as_os_str().as_bytes()) else { return false };
+    // SAFETY: a valid path and a struct of the right size, filled by the call
+    unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        libc::statvfs(c.as_ptr(), &mut s) == 0 && s.f_flag & libc::ST_RDONLY != 0
+    }
 }
 
 pub fn eject(d: &Drive) -> Result<(), String> {
@@ -877,5 +960,15 @@ NAME="/dev/zram0" LABEL="zram0" FSTYPE="swap" SIZE="1" MOUNTPOINTS="[SWAP]" RM="
         assert_eq!(from_uri("file:///a%20b%C3%A4"), Some("/a bä".into()));
         assert_eq!(from_uri("file://host/x"), Some("/x".into()));
         assert_eq!((from_uri("smb://x"), from_uri("/p")), (None, Some("/p".into())));
+    }
+
+    /// With the real udisks2 and a test drive (tools/ntfs-test.sh): what is in FLOPPA_NTFS is /dev/loopX
+    #[test]
+    #[ignore]
+    fn real_windows_drive() {
+        let id = std::env::var("FLOPPA_NTFS").unwrap();
+        let want = std::env::var("WANT").unwrap();
+        let r = mount(&id).map(|p| (p.join("a.txt").is_file(), read_only(&p), asleep(&p)));
+        assert_eq!(format!("{r:?}"), want);
     }
 }

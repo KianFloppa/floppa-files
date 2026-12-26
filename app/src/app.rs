@@ -163,6 +163,9 @@ enum Dialog {
     EmptyTrash,
     Password { file: PathBuf, text: String, wrong: bool },
     Run(PathBuf),
+    /// a Windows drive that can only be looked at
+    #[cfg(target_os = "linux")]
+    HalfOff(String),
     New { name: String, folder: bool },
     Names { list: Vec<PathBuf>, name: String },
     Info(Info),
@@ -1290,6 +1293,10 @@ impl App {
             }),
             Msg::Drives(d) => self.drives = d,
             Msg::DriveOpen(Ok(p), tab) => {
+                #[cfg(target_os = "linux")]
+                if self.dialog.is_none() && plat::asleep(&p) {
+                    self.dialog = Some(Dialog::HalfOff(ops::name_of(&p)));
+                }
                 if tab { self.new_tab(Place::Dir(p)) } else { self.go(Place::Dir(p)) }
             }
             Msg::DriveOpen(Err(e), _) | Msg::Say(e) => self.say(e),
@@ -2803,6 +2810,8 @@ impl App {
             Dialog::Names { .. } => "Rename all of them",
             Dialog::Info(_) => "Properties",
             #[cfg(target_os = "linux")]
+            Dialog::HalfOff(_) => "Windows is only half shut down",
+            #[cfg(target_os = "linux")]
             Dialog::Net(_) => "Connect to a network drive",
         };
         // the rest of the window rests meanwhile
@@ -2975,6 +2984,18 @@ impl App {
                     self.connect(a, n.ask.then(|| n.login.clone()), n.trust, n.tab);
                 }
                 true
+            }
+            #[cfg(target_os = "linux")]
+            Dialog::HalfOff(name) => {
+                ui.label(format!("You can look at \"{name}\" and copy files from it, but not change it: Windows is still asleep on it, and changes could break it."));
+                ui.add_space(6.0);
+                ui.label(RichText::new("To change files here").strong());
+                ui.label("1. Start Windows.\n2. Choose Restart there, not Shut down.\n3. Start FloppaOS again.");
+                ui.add_space(6.0);
+                ui.label(RichText::new("So it doesn't come back").strong());
+                ui.label("In Windows, right-click the Start button, open Terminal (Admin) and type:  powercfg /h off");
+                ui.add_space(8.0);
+                !(ui.button("OK").clicked() || esc || enter)
             }
             Dialog::Run(p) => {
                 ui.label(RichText::new(ops::name_of(p)).strong());
