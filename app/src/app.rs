@@ -356,8 +356,8 @@ fn fonts(ctx: &egui::Context, big: bool) {
     };
     let mut d = egui::FontDefinitions::default();
     let mut add = |name: &str, f: &str, first: bool| {
-        let Ok(b) = std::fs::read(f) else { return false };
-        d.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(b)));
+        let Some(font) = floppa_window::font(Path::new(f)) else { return false };
+        d.font_data.insert(name.into(), Arc::new(font));
         let l = d.families.get_mut(&egui::FontFamily::Proportional).unwrap();
         l.insert(if first { 0 } else { l.len() }, name.into());
         true
