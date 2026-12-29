@@ -419,9 +419,10 @@ impl App {
         #[cfg(target_os = "linux")]
         let wl = {
             use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
-            match (cc.display_handle().map(|h| h.as_raw()), cc.window_handle().map(|h| h.as_raw())) {
-                // SAFETY: eframe keeps both alive until the program ends
-                (Ok(RawDisplayHandle::Wayland(d)), Ok(RawWindowHandle::Wayland(w))) => unsafe { plat::wl::Wayland::new(d.display.as_ptr(), w.surface.as_ptr(), move |e| tell(Msg::Drag(e))) },
+            let of = floppa_window::handles().or_else(|| Some((cc.display_handle().ok()?.as_raw(), cc.window_handle().ok()?.as_raw())));
+            match of {
+                // SAFETY: the window's owner keeps both alive until the program ends
+                Some((RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(w))) => unsafe { plat::wl::Wayland::new(d.display.as_ptr(), w.surface.as_ptr(), move |e| tell(Msg::Drag(e))) },
                 _ => None,
             }
         };

@@ -49,7 +49,7 @@ fn main() {
         vp = vp.with_icon(std::sync::Arc::new(eframe::egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }));
     }
     let options = eframe::NativeOptions { viewport: vp, ..Default::default() };
-    if let Err(e) = eframe::run_native(NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, place, pick, unpack))))) {
+    if let Err(e) = floppa_window::open(NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, place, pick, unpack))))) {
         eprintln!("{NAME} couldn't start: {e}");
         std::process::exit(1);
     }
