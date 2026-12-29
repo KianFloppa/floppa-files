@@ -39,7 +39,7 @@ fn known(id: &GUID) -> Option<PathBuf> {
 
 /// Windows keeps pictures of programs and goes on showing the old logo after an update. This makes it look again.
 pub fn refresh_icons() {
-    let Ok(own) = std::env::current_exe() else { return };
+    let Ok(own) = crate::update::exe() else { return };
     let path: Vec<u16> = own.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: the path ends with a zero and lives through both calls
     unsafe {

@@ -493,17 +493,60 @@ impl App {
             #[cfg(windows)]
             plat::refresh_icons();
         }
-        let day = fsx::now() / 86400;
-        if a.prefs.updates && a.prefs.looked != day && crate::update::own_file().is_some() {
-            a.prefs.looked = day;
-            let tell = a.teller();
-            std::thread::spawn(move || {
-                if let Some((v, sum)) = crate::update::look() {
-                    tell(Msg::Update(v, sum));
-                }
-            });
+        if a.prefs.updates && a.prefs.asked && a.prefs.looked != fsx::now() / 86400 {
+            a.update_alone();
         }
         a
+    }
+
+    /// Looks for a newer version and puts it in place; it counts from the next start
+    fn update_alone(&mut self) {
+        let Some(own) = crate::update::own_file() else { return };
+        self.prefs.looked = fsx::now() / 86400;
+        let tell = self.teller();
+        std::thread::spawn(move || {
+            if let Some((v, sum)) = crate::update::look() {
+                match crate::update::put_in(&own, &sum) {
+                    Ok(()) => tell(Msg::Updated(Ok(()))),
+                    // by itself it didn't work: the button on the left offers it
+                    Err(_) => tell(Msg::Update(v, sum)),
+                }
+            }
+        });
+    }
+
+    /// The first start: may the app update itself? Until it is answered nothing is looked for.
+    fn ask_updates(&mut self, ctx: &egui::Context) {
+        if self.prefs.asked || !self.prefs.updates || crate::update::own_file().is_none() {
+            return;
+        }
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("ask-updates")).show(ctx, |ui| {
+            ui.set_width(430.0);
+            ui.label(RichText::new("Allow automatic updates?").size(18.0).strong());
+            ui.add_space(6.0);
+            ui.label("Yes: Floppa Files looks for a new version once a day and installs it by itself. It counts from the next start, nothing closes while you use it.");
+            ui.add_space(4.0);
+            ui.label("No: it never looks. You click Check for updates in the menu and decide.");
+            ui.add_space(4.0);
+            ui.label(RichText::new("Every update is checked before it replaces anything. You can change this any time in the menu.").small().color(DIM));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Yes, update automatically").color(ACCENT)).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("No, I update myself").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if let Some(yes) = answer {
+            (self.prefs.asked, self.prefs.updates) = (true, yes);
+            self.prefs.save();
+            if yes {
+                self.update_alone();
+            }
+        }
     }
 
     fn teller(&self) -> impl Fn(Msg) + Send + Clone + 'static {
@@ -1608,7 +1651,7 @@ impl App {
     }
 
     fn new_window(&mut self) {
-        let mut c = std::process::Command::new(std::env::current_exe().unwrap_or("FloppaFiles".into()));
+        let mut c = std::process::Command::new(crate::update::exe().unwrap_or("FloppaFiles".into()));
         c.args(self.dir());
         if let Ok(mut child) = c.spawn() {
             std::thread::spawn(move || child.wait());
@@ -2253,7 +2296,9 @@ impl App {
         }
         ui.separator();
         if crate::update::own_file().is_some() {
-            ui.checkbox(&mut self.prefs.updates, "Look for updates once a day");
+            if ui.checkbox(&mut self.prefs.updates, "Update automatically").on_hover_text("Looks once a day. The new version counts from the next start").changed() {
+                self.prefs.asked = true;
+            }
         }
         if ui.button("Check for updates").clicked() {
             self.say("Looking for updates...");
@@ -3388,6 +3433,7 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.hear();
+        self.ask_updates(&ctx);
         self.thumbs.tick(&ctx);
         // the half that is clicked is the active one, before anything reacts to the click
         if self.other.is_some() && self.dialog.is_none() && !egui::Popup::is_any_open(&ctx) {

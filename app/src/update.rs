@@ -1,4 +1,5 @@
-//! Newer versions from the website, for people without a package of the system. Looks once a day, changes nothing unasked.
+//! Newer versions from the website, for people without a package of the system. Looks once a day and installs, but only
+//! after a yes to "Allow automatic updates?"; else only by hand.
 
 use crate::ops::plain;
 use std::path::{Path, PathBuf};
@@ -6,9 +7,19 @@ use std::path::{Path, PathBuf};
 const SITE: &str = "https://floppafilemanager.pages.dev/";
 pub const FILE: &str = if cfg!(windows) { "FloppaFiles.exe" } else { "floppa-files-linux-x86_64" };
 
+/// Where this program is, looked up once at the start: after an update the running one has another name
+pub fn exe() -> std::io::Result<PathBuf> {
+    static EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(p) = EXE.get() {
+        return Ok(p.clone());
+    }
+    let p = std::env::current_exe()?;
+    Ok(EXE.get_or_init(|| p).clone())
+}
+
 /// Where this program is, if it may replace itself: not when the system's package manager put it there.
 pub fn own_file() -> Option<PathBuf> {
-    let p = std::env::current_exe().ok()?;
+    let p = exe().ok()?;
     let system = !cfg!(windows) && ["/usr", "/opt", "/nix", "/app", "/snap"].iter().any(|s| p.starts_with(s));
     (!system && !cfg!(debug_assertions)).then_some(p)
 }

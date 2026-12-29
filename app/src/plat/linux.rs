@@ -846,7 +846,7 @@ pub fn show_in_folder_service() {
                 }
             }
             for (dir, files) in by_folder.into_iter().take(10) {
-                let mut c = Command::new(std::env::current_exe().unwrap_or("floppa-files".into()));
+                let mut c = Command::new(crate::update::exe().unwrap_or("floppa-files".into()));
                 if select {
                     c.arg("--select").args(files);
                 } else {
