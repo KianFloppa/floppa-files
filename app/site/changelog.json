@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.10",
+  "date": "2026-12-29",
+  "notes": "Linux: the window is drawn without the graphics card. In our test it takes about 30 MB of memory instead of 130 MB, opens three times as fast, uses none of the graphics card's memory and looks the same. Emoji in names are shown in color."
+ },
+ {
   "version": "0.1.9",
   "date": "2026-12-29",
   "notes": "Asks once whether it may update itself. With a yes it looks once a day and puts the new version in place, which counts from the next start. Until you answer, and with a no, it never looks."

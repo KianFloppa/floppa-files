@@ -1,13 +1,13 @@
 {
-  "version": "0.1.9",
-  "notes": "Asks once whether it may update itself. With a yes it looks once a day and puts the new version in place, which counts from the next start. Until you answer, and with a no, it never looks.",
+  "version": "0.1.10",
+  "notes": "Linux: the window is drawn without the graphics card. In our test it takes about 30 MB of memory instead of 130 MB, opens three times as fast, uses none of the graphics card's memory and looks the same. Emoji in names are shown in color.",
   "date": "2026-12-29",
   "windows": {
     "file": "FloppaFiles.exe",
-    "sha256": "d2198d45cb290994697f5f1e92c9fb488ab880c2cab939a126f95510a5698379"
+    "sha256": "c6f49ea8968ae54f38c85fe2a81a49572998d0d4aeff429e1d634a611fe4c3e1"
   },
   "linux": {
     "file": "floppa-files-linux-x86_64",
-    "sha256": "376d19441244e1d2a92c7884f036197aa5863e2277d6e18ecf5ec008da7dae27"
+    "sha256": "2b5b27ada4ec7edf319a41dc0c861d8ca8ae333d277fb6167019bc8abda21b19"
   }
 }
