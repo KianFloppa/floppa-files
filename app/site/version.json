@@ -1,13 +1,13 @@
 {
-  "version": "0.1.8",
-  "notes": "Double-clicking a zip file in another program, like the browser, opens it right here. On Linux, 7z and rar files with a password can be unpacked too.",
-  "date": "2026-12-26",
+  "version": "0.1.9",
+  "notes": "Asks once whether it may update itself. With a yes it looks once a day and puts the new version in place, which counts from the next start. Until you answer, and with a no, it never looks.",
+  "date": "2026-12-29",
   "windows": {
     "file": "FloppaFiles.exe",
-    "sha256": "c1bab33919f172b1fe0b7d6dfe89170bbf4317ec7e20663b99d083a9e9fee4b5"
+    "sha256": "d2198d45cb290994697f5f1e92c9fb488ab880c2cab939a126f95510a5698379"
   },
   "linux": {
     "file": "floppa-files-linux-x86_64",
-    "sha256": "c155d2ab5517e58674d122615787b2be532579e1d281ee977723cc26a56df035"
+    "sha256": "376d19441244e1d2a92c7884f036197aa5863e2277d6e18ecf5ec008da7dae27"
   }
 }

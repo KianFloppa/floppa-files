@@ -1,5 +1,10 @@
 [
  {
+  "version": "0.1.9",
+  "date": "2026-12-29",
+  "notes": "Asks once whether it may update itself. With a yes it looks once a day and puts the new version in place, which counts from the next start. Until you answer, and with a no, it never looks."
+ },
+ {
   "version": "0.1.8",
   "date": "2026-12-26",
   "notes": "Double-clicking a zip file in another program, like the browser, opens it right here. On Linux, 7z and rar files with a password can be unpacked too."
