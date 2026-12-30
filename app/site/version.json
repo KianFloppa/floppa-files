@@ -1,13 +1,13 @@
 {
-  "version": "0.1.10",
-  "notes": "Linux: the window is drawn without the graphics card. In our test it takes about 30 MB of memory instead of 130 MB, opens three times as fast, uses none of the graphics card's memory and looks the same. Emoji in names are shown in color.",
-  "date": "2026-12-29",
+  "version": "0.1.11",
+  "notes": "Open terminal here: opens Floppa Terminal when it is installed.",
+  "date": "2026-12-30",
   "windows": {
     "file": "FloppaFiles.exe",
-    "sha256": "c6f49ea8968ae54f38c85fe2a81a49572998d0d4aeff429e1d634a611fe4c3e1"
+    "sha256": "3e9fa2a4abe8fe3185ae594b9a57b046517e49741ded6f55b37430300181cc0a"
   },
   "linux": {
     "file": "floppa-files-linux-x86_64",
-    "sha256": "2b5b27ada4ec7edf319a41dc0c861d8ca8ae333d277fb6167019bc8abda21b19"
+    "sha256": "078fd261d1a2d66db6ff249ec2fb10fee5667479ee0138115222e785b45a39ed"
   }
 }
