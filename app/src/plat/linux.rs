@@ -494,7 +494,7 @@ pub fn run(p: &Path) -> Result<(), String> {
 }
 
 pub fn terminal(dir: &Path) -> Result<(), String> {
-    for t in ["konsole", "ptyxis", "gnome-terminal", "kitty", "alacritty", "xfce4-terminal", "foot", "xterm"] {
+    for t in ["floppa-terminal", "konsole", "ptyxis", "gnome-terminal", "kitty", "alacritty", "xfce4-terminal", "foot", "xterm"] {
         let mut c = Command::new(t);
         c.current_dir(dir);
         if start(c).is_ok() {
