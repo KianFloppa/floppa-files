@@ -1,0 +1,4 @@
+# Cloudflare Pages project "floppafiles" (old address): only sends visitors to floppaconverter.pages.dev. See README.md.
+name = "floppafiles"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-13"
