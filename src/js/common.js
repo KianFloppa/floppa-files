@@ -1,4 +1,4 @@
-// Shared page logic for every Floppa Files tool: drop zone, file list, settings, run button, downloads, ZIP.
+// Shared page logic for every Floppa Converter tool: drop zone, file list, settings, run button, downloads, ZIP.
 // Each tool module calls setup({...}) with its own process function. Files never leave the browser.
 import { zipSync } from "fflate";
 

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Builds the Floppa Files website (https://floppafiles.pages.dev) into site/.
+"""Builds the Floppa Converter website (https://floppaconverter.pages.dev) into site/.
+
+Until 2026-12-31 it was called Floppa Files (floppafiles.pages.dev, now a redirect: see redirect/). That name belongs to the file manager in app/.
 
 Same design system as floppaboost.pages.dev and floppastreamchat.pages.dev (fonts, header, sizes), orange accent,
 and the KianFloppa universal footer (site/shared/kf-footer.*, "Made by" variant).
@@ -23,8 +25,9 @@ import zoneinfo
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "site"
 SRC = ROOT / "src"
-HOST = "https://floppafiles.pages.dev"
-NAME = "Floppa Files"
+HOST = "https://floppaconverter.pages.dev"
+NAME = "Floppa Converter"
+MANAGER = "https://floppafilemanager.pages.dev/"  # Floppa Files, the file manager (app/)
 GITHUB = "https://github.com/KianFloppa/floppa-files"
 PATREON = "https://patreon.com/kianfloppa"
 BING = "9A0A752A0233CA00ADC194C65C154B3F"  # same Bing Webmaster code on every KianFloppa site
@@ -77,7 +80,7 @@ CATS = {
     "video": {"name": "Video tools", "short": "Video", "tag": "VID",
               "desc": "Compress, convert, trim videos and turn them into GIFs in your browser. No upload, no watermark."},
     "audio": {"name": "Audio tools", "short": "Audio", "tag": "AUD",
-              "desc": "Convert and trim audio and pull the sound out of videos in your browser. MP3, WAV, M4A, OGG."},
+              "desc": "Convert and trim audio, record your voice and pull the sound out of videos in your browser. MP3, WAV, M4A, OGG."},
     "pdf": {"name": "PDF tools", "short": "PDF", "tag": "PDF",
             "desc": "Merge, split and compress PDFs, turn images into a PDF and PDF pages into images. All in your browser."},
 }
@@ -93,9 +96,9 @@ TOOLS = [
          + rng("quality", "Quality", 1, 100, 1, 78, "", QUALITY_HINT),
          notice="PNG files are made smaller without losing any detail, so the quality setting does not change them. Hidden photo info (camera, location) is always removed.",
          steps=["Drop your images in the box, or click to pick them.", "Pick the format and quality. Same as original keeps the file type.", "Press Compress and download the smaller files one by one or all at once as a ZIP."],
-         faq=[("Are my images uploaded?", "No. They are read and compressed by your own browser. Nothing is sent to a server, which is also why it works offline once the page is open."),
+         faq=[("Are my images uploaded?", "No. They are read and compressed by your own browser. Nothing is sent to a server."),
               ("Which format makes the smallest files?", "AVIF, then WebP, then JPG. AVIF takes a bit longer to make, and very old programs may not open it. JPG works everywhere."),
-              ("Why did a file get bigger?", "That happens when an image was already compressed very well. Floppa Files then marks it and you can just keep the original.")]),
+              ("Why did a file get bigger?", "That happens when an image was already compressed very well. Floppa Converter then marks it and you can just keep the original.")]),
     dict(cat="image", slug="convert", tool="img-convert", nav="Convert image",
          title="Convert images online: WebP to JPG, PNG to WebP, AVIF and more, no upload",
          h1="Convert images", short="Turn images into JPG, PNG, WebP or AVIF",
@@ -119,13 +122,13 @@ TOOLS = [
          + seg("format", "Save as", [("same", "Same as original")] + IMG_FORMATS, "same")
          + rng("quality", "Quality", 1, 100, 1, 88, ""),
          steps=["Drop your images in the box.", "Pick percent, or type a width and/or height. Leave one empty to keep the shape.", "Press Resize and download."],
-         faq=[("Does resizing make images blurry?", "Making images smaller stays sharp: Floppa Files uses the Lanczos3 filter that photo editors use. Making them much bigger cannot add detail that was never there."),
+         faq=[("Does resizing make images blurry?", "Making images smaller stays sharp: Floppa Converter uses the Lanczos3 filter that photo editors use. Making them much bigger cannot add detail that was never there."),
               ("Can I resize many images at once?", "Yes, drop as many as you like. They all get the same settings.")]),
     # ---------------- video ----------------
     dict(cat="video", slug="compress", tool="vid-compress", nav="Compress video",
          title="Compress video online without uploading (MP4, MOV, WebM), no watermark",
          h1="Compress videos", short="Make videos smaller, also to a target size",
-         lede="Shrink videos for chats, email or uploads with a size limit. Pick a target size like 10 MB and Floppa Files does the math, right in your browser with your graphics chip.",
+         lede="Shrink videos for chats, email or uploads with a size limit. Pick a target size like 10 MB and Floppa Converter does the math, right in your browser with your graphics chip.",
          accept="video/*,.mkv,.mov", multi=True,
          opts=seg("target", "Target size", [("0", "Quality"), ("8", "8 MB"), ("10", "10 MB"), ("25", "25 MB"), ("50", "50 MB")], "10",
                   "Quality keeps the look and just removes waste. A size makes sure the file fits that limit.")
@@ -192,7 +195,7 @@ TOOLS = [
          opts=seg("format", "Save as", [("mp3", "MP3"), ("m4a", "M4A"), ("wav", "WAV")], "mp3")
          + seg("bitrate", "Quality", [("128", "128 kbps"), ("192", "192 kbps"), ("320", "320 kbps")], "192"),
          steps=["Drop your videos in the box.", "Pick MP3, M4A or WAV.", "Press Extract audio and download."],
-         faq=[("Can I download audio from YouTube here?", "No. Floppa Files only works with files that are already on your device.")]),
+         faq=[("Can I download audio from YouTube here?", "No. Floppa Converter only works with files that are already on your device.")]),
     dict(cat="audio", slug="record", tool="aud-record", nav="Record voice", rec=True, bundle="record",
          title="Voice recorder online: record your microphone in high quality, free, no upload",
          h1="Record voice", short="Record a voiceover with your microphone",
@@ -309,7 +312,7 @@ def head(title, desc, path, ld, scripts=()):
 def header(active=""):
     links = "".join(f'<a href="/{k}/"' + (' aria-current="page"' if k == active else "") + f'>{c["short"]}</a>' for k, c in CATS.items())
     return f"""<header class="top"><div class="wrap">
-<a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">FLOPPA <span>FILES</span></a>
+<a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">FLOPPA <span>CONVERTER</span></a>
 <nav aria-label="Main">{links}</nav>
 </div></header>
 """
@@ -365,7 +368,7 @@ def tool_page(t):
     steps = "".join(f"<li>{e(s)}</li>" for s in t["steps"])
     faq = "".join(f"<details><summary>{e(q)}</summary><p>{e(a)}</p></details>" for q, a in t["faq"])
     faq_block = (f'<div><h2>Questions</h2>{faq}</div>' if faq else
-                 '<div><h2>Private by design</h2><p>Your files are opened and changed by your own browser. Nothing is uploaded, nothing is stored, and there is no account. You can even turn your internet off after the page has loaded.</p></div>')
+                 '<div><h2>Private by design</h2><p>Your files are opened and changed by your own browser. Nothing is uploaded, nothing is stored, and there is no account.</p></div>')
     related = "".join(f'<a class="btn-line btn-small" href="{url(o)}">{e(o["nav"])}</a>' for o in TOOLS if o is not t and o["cat"] == t["cat"])
     order = ' data-order="1"' if t.get("order") else ""
     if t.get("rec"):
@@ -424,7 +427,7 @@ def cat_block(k, c):
 
 
 def home():
-    desc = "Free file tools that run in your browser: compress and convert images, videos, audio and PDFs. No upload, no ads, no account, no watermark."
+    desc = "Free file converter in your browser: convert and compress images, videos, audio and PDFs, or record your voice. No upload, no ads, no account."
     ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": NAME, "url": HOST + "/", "author": AUTHOR},
           {"@context": "https://schema.org", "@type": "WebApplication", "name": NAME, "url": HOST + "/", "description": desc,
            "applicationCategory": "MultimediaApplication", "operatingSystem": "Any (runs in the browser)", "isAccessibleForFree": True,
@@ -432,8 +435,8 @@ def home():
     cats = "".join(cat_block(k, c) for k, c in CATS.items())
     body = f"""<main id="main">
 <div class="wrap hero">
-<h1>File tools that never upload your files.</h1>
-<p class="lede">Compress, convert and cut images, videos, audio and PDFs right in your browser. Your files stay on your device, so it is private, fast and free of limits.</p>
+<h1>Convert, compress and record. Nothing gets uploaded.</h1>
+<p class="lede">Images, videos, audio and PDFs, plus a voice recorder, right in your browser. Your files stay on your device, so it is private, fast and free of limits.</p>
 <ul class="promise"><li>No upload</li><li>No ads</li><li>No account</li><li>No watermark</li><li>Open source</li></ul>
 <div class="cats">{cats}</div>
 <div class="why">
@@ -441,14 +444,15 @@ def home():
 <div><b>Fast, even with big files</b><span>No waiting for uploads. Videos use your graphics chip, images use fast compiled codecs (WebAssembly).</span></div>
 <div><b>Free without catches</b><span>No daily limits, no file size paywall, no premium tier. It costs almost nothing to run, so it stays free.</span></div>
 </div>
+<p class="muted" style="margin:22px 0">Looking for the file manager? <a href="{MANAGER}" rel="noopener">Floppa Files</a> is a free app for Windows 11 and Linux.</p>
 <div class="support">
-<p><b>Free and ad-free.</b> Made by KianFloppa. Support on Patreon means more time for Floppa Files and my other game projects and content.</p>
+<p><b>Free and ad-free.</b> Made by KianFloppa. Support on Patreon means more time for {NAME} and my other game projects and content.</p>
 <a class="btn-line" href="{PATREON}" rel="noopener">Support on Patreon</a>
 </div>
 </div>
 </main>
 """
-    return head(f"{NAME}: free image, video, audio and PDF tools with no upload", desc, "/", ld) + header() + body + foot()
+    return head(f"{NAME}: free image, video, audio and PDF converter, no upload", desc, "/", ld) + header() + body + foot()
 
 
 def cat_page(k, c):
@@ -478,14 +482,18 @@ PRIVACY = f"""<p class="lede">Short version: your files never leave your device,
 <p>Every tool on {NAME} runs inside your browser. When you pick or drop a file, your browser reads it from your device, changes it with code that was loaded with this page, and hands you the result as a download. The file and the result are never sent to a server, never stored by me and never seen by anyone. Closing the tab removes everything from memory.</p>
 <h2>What the server sees</h2>
 <p>The site is hosted on Cloudflare Pages. Like every web host, Cloudflare handles the requests for the pages, scripts and fonts of this site, and with them technical data such as your IP address, for security and to deliver the site. {NAME} itself sets no cookies, uses no analytics or ad trackers and loads nothing from other companies: fonts and scripts come from this site.</p>
+<h2>What stays in your browser</h2>
+<p>The voice recorder remembers which microphone you picked, in your browser on your device. Your recordings are not stored: they are gone when you close the page, so download the ones you want to keep.</p>
 <h2>Contact</h2>
 <p>For questions about privacy, write to the email address at the bottom of this page. Legal imprint: <a href="https://mein.online-impressum.de/kianfloppa/" rel="noopener">mein.online-impressum.de/kianfloppa</a>.</p>
-<p class="muted" style="margin-top:24px">Last changed {TODAY}.</p>
+<p class="muted" style="margin-top:24px">Last changed 2026-12-31.</p>
 """
 
-ABOUT = f"""<p class="lede">{NAME} is a free, open-source set of file tools for images, videos, audio and PDFs that run entirely in your browser.</p>
+ABOUT = f"""<p class="lede">{NAME} is a free, open-source set of file tools for images, videos, audio and PDFs, with a voice recorder, that run entirely in your browser.</p>
 <h2>Why</h2>
 <p>Most "free" online converters upload your files to their servers, show ads, add watermarks or stop you after a few files a day. Modern browsers can do this work themselves, so {NAME} does exactly that: no upload, no limits, no ads.</p>
+<h2>The name</h2>
+<p>Until December 2026 this site was called Floppa Files. Now that is the name of my <a href="{MANAGER}" rel="noopener">file manager for Windows 11 and Linux</a>. The old address still brings you here.</p>
 <h2>What it uses</h2>
 <ul>
 <li>Images: MozJPEG, libwebp and libavif (WebAssembly), OxiPNG and a Lanczos3 resizer written in Rust (WebAssembly).</li>
@@ -540,9 +548,9 @@ def build():
     for t in TOOLS:
         pages[url(t)] = tool_page(t)
     pages["/privacy/"] = text_page("/privacy/", "Privacy policy", "Privacy policy",
-                                   "Floppa Files runs in your browser: your files are never uploaded or stored. No cookies, no analytics, no trackers.", PRIVACY)
+                                   "Floppa Converter runs in your browser: your files are never uploaded or stored. No cookies, no analytics, no trackers.", PRIVACY)
     pages["/about/"] = text_page("/about/", "About", f"About {NAME}",
-                                 "What Floppa Files is, why it never uploads your files and which open-source codecs it uses.", ABOUT)
+                                 "What Floppa Converter is, why it never uploads your files and which open-source codecs it uses.", ABOUT)
     for p, h in pages.items():
         write(p, h)
     nf = head(f"Page not found | {NAME}", "This page does not exist.", "/404", []) + header() + \
@@ -562,7 +570,7 @@ def build():
     (OUT / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
     (OUT / "_headers").write_text(HEADERS)
     (OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {HOST}/sitemap.xml\n")
-    llms = f"# {NAME}\n\n> Free, open-source file tools that run fully in the browser (no upload): images, videos, audio, PDFs.\n\n"
+    llms = f"# {NAME}\n\n> Free, open-source file tools that run fully in the browser (no upload): convert and compress images, videos, audio and PDFs, record your voice. Formerly called Floppa Files.\n\n"
     for k, c in CATS.items():
         llms += f"## {c['name']}\n" + "".join(f"- [{t['h1']}]({HOST}{url(t)}): {t['short']}\n" for t in TOOLS if t["cat"] == k) + "\n"
     (OUT / "llms.txt").write_text(llms)

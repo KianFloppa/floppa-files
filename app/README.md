@@ -4,7 +4,7 @@ A free file manager for **Windows and Linux**, written in Rust: the same on both
 
 **Website and download:** https://floppafilemanager.pages.dev
 
-(The rest of this repository is https://floppafiles.pages.dev, file tools that run in the browser.)
+(The rest of this repository is https://floppaconverter.pages.dev (Floppa Converter), file tools that run in the browser.)
 
 ## Features
 - Tabs, two folders side by side, picture and list view, previews of pictures and videos, search below the folder as soon as you type

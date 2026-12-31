@@ -63,8 +63,8 @@ function addImagePage(doc, img, w, h, size = "fit", margin = 0) {
 }
 
 async function saveDoc(doc) {
-  doc.setProducer("Floppa Files (floppafiles.pages.dev)");
-  doc.setCreator("Floppa Files");
+  doc.setProducer("Floppa Converter (floppaconverter.pages.dev)");
+  doc.setCreator("Floppa Converter");
   return new Blob([await doc.save({ useObjectStreams: true })], { type: "application/pdf" });
 }
 

@@ -22,7 +22,7 @@ CONTACT = "https://floppaland.com/contact/"
 DISCORD = "https://discord.gg/eMkAEEGpPB"
 GITHUB = "https://github.com/KianFloppa/floppa-files/tree/main/app"
 ISSUES = "https://github.com/KianFloppa/floppa-files/issues"
-TOOLS = "https://floppafiles.pages.dev/"
+TOOLS = "https://floppaconverter.pages.dev/"
 BING = "9A0A752A0233CA00ADC194C65C154B3F"  # same Bing Webmaster code on every KianFloppa site
 INDEXNOW_KEY = "7c41e9d2a85b4f03b6d8e1f47a2c90b5"
 GOOGLE_FILE = "googlee3e2342532254b80.html"  # same Google Search Console verification file as the other KianFloppa sites
@@ -190,7 +190,7 @@ def home():
 {SHOTS}
 <h2>What it does</h2>
 {ticks(FEATURES)}
-<p>Looking for the tools that compress and convert files in your browser? They are at <a href="{TOOLS}" rel="noopener">floppafiles.pages.dev</a>.</p>
+<p>Looking for the tools that compress and convert files in your browser? That is <a href="{TOOLS}" rel="noopener">Floppa Converter</a>.</p>
 </div>
 <div class="wrap"><div class="support">
 <p><b>Free, no ads, no account.</b> Made by KianFloppa. Support on Patreon means more time for Floppa Files and other game projects and content.</p>

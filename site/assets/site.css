@@ -1,4 +1,4 @@
-/* Floppa Files website: same design system as floppaboost.pages.dev and floppastreamchat.pages.dev, orange accent.
+/* Floppa Converter website: same design system as floppaboost.pages.dev and floppastreamchat.pages.dev, orange accent.
    Copied into site/assets/ by tools/build_site.py; edit this copy, not the built one. */
 @font-face { font-family: "Chakra Petch"; font-weight: 600; font-display: swap; src: url("/fonts/chakra-petch-latin-600-normal.woff2") format("woff2"); }
 @font-face { font-family: "Chakra Petch"; font-weight: 700; font-display: swap; src: url("/fonts/chakra-petch-latin-700-normal.woff2") format("woff2"); }

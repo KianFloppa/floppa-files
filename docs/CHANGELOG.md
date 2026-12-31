@@ -12,3 +12,12 @@ First version: 15 tools.
   ("800 x 600, becomes 1600 x 1200") and the estimated file size ("about 3.3 KB as PNG").
 - The Quality slider hides when it can't change anything (every file ends up as PNG, which is lossless).
 - Changing a setting after a run clears the old results, so a download always matches the settings shown.
+
+## 1.1.0 (2026-12-31)
+- New name and address: **Floppa Converter**, https://floppaconverter.pages.dev (before: Floppa Files, floppafiles.pages.dev, which redirects).
+  Floppa Files is the file manager in `app/`.
+- New icon (two arrows) and share picture.
+- The voice recorder (added after 1.0.1) is now named on the home page, the audio page and in the descriptions.
+- Privacy page says that the recorder remembers the chosen microphone in the browser.
+- Removed the claim that tools work offline: codecs are loaded when a tool first needs them.
+- Mediabunny 1.66.8.

@@ -1,7 +1,9 @@
-# Floppa Files
+# Floppa Converter
+
+(Formerly Floppa Files. That is now the name of the file manager for Windows 11 and Linux in [`app/`](app/), https://floppafilemanager.pages.dev.)
 
 Free file tools that run entirely in your browser: **your files are never uploaded**.
-Live at **https://floppafiles.pages.dev**. No ads, no account, no watermark, no limits.
+Live at **https://floppaconverter.pages.dev**. No ads, no account, no watermark, no limits.
 
 | Category | Tools |
 |---|---|
@@ -36,6 +38,7 @@ tools/copy_wasm.mjs      copies the .wasm codecs and the PDF.js worker/fonts int
 tools/draw_art.py        draws icon.png, favicon.png and the share picture assets/og.png
 tools/serve.py           local test server that also sends the _headers security headers
 site/                    the built website (what Cloudflare Pages serves)
+redirect/                 all that floppafiles.pages.dev serves now: a redirect to the new address
 site/shared/kf-footer.*  KianFloppa universal footer v1.4.0 (data-by="Made by" here)
 ```
 
@@ -50,7 +53,7 @@ npm run build              # copy wasm, bundle scripts, write pages
 python3 tools/serve.py     # http://127.0.0.1:8787
 ```
 
-The built `site/` folder is committed. Cloudflare Pages (project `floppafiles`) deploys it as it is on every push to `main`
+The built `site/` folder is committed. Cloudflare Pages (project `floppaconverter`) deploys it as it is on every push to `main`
 (no build step on Cloudflare, same as floppastreamchat), so run `npm run build` before you commit.
 
 ## Security
