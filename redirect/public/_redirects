@@ -1,2 +1,4 @@
 /googlee3e2342532254b80.html /googlee3e2342532254b80.html 200
+/assets/rec-worklet.js /assets/rec-worklet.js 200
+/assets/chunks/* /assets/chunks/:splat 200
 /* https://floppaconverter.pages.dev/:splat 301
