@@ -66,21 +66,3 @@ addEventListener("dragleave", () => { if (here() && --depth <= 0) { depth = 0; b
 addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => { if (!here()) return; e.preventDefault(); depth = 0; box.classList.remove("over"); take(e.dataTransfer.files); });
 addEventListener("paste", (e) => { if (here() && e.clipboardData && e.clipboardData.files.length) take(e.clipboardData.files); });
-
-// the little example in the box: one file type turns into another
-const PAIRS = [["PNG", "WEBP", "image"], ["MOV", "MP4", "video"], ["WAV", "MP3", "audio"], ["PDF", "JPG", "pdf"], ["MP4", "GIF", "video"], ["JPG", "PDF", "image"]];
-if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  let i = 0;
-  const t = setInterval(() => {
-    if (!here()) { clearInterval(t); return; }
-    if (ask.hidden || document.hidden) return;
-    const show = $("show");
-    show.classList.add("swap");
-    setTimeout(() => {
-      i = (i + 1) % PAIRS.length;
-      $("doc-a").textContent = PAIRS[i][0]; $("doc-b").textContent = PAIRS[i][1];
-      show.dataset.k = PAIRS[i][2];
-      show.classList.remove("swap");
-    }, 260);
-  }, 2400);
-}

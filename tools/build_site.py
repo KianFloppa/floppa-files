@@ -29,7 +29,6 @@ HOST = "https://floppaconverter.pages.dev"
 NAME = "Floppa Converter"
 MANAGER = "https://floppafilemanager.pages.dev/"  # Floppa Files, the file manager (app/)
 GITHUB = "https://github.com/KianFloppa/floppa-files"
-IMPRINT = "https://mein.online-impressum.de/kianfloppa/"
 INDEXNOW = "7c1e5b0f4a9d4e26b8f3d2a6c05e91b7"  # public key file for IndexNow (Bing, DuckDuckGo, Yandex)
 BING = "9A0A752A0233CA00ADC194C65C154B3F"  # same Bing Webmaster code on every KianFloppa site
 TODAY = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Berlin")).date().isoformat()
@@ -312,7 +311,11 @@ def head(title, desc, path, ld, scripts=()):
 
 
 def header(active=""):
-    links = "".join(f'<a href="/{k}/"' + (' aria-current="page"' if k == active else "") + f'>{c["short"]}</a>' for k, c in CATS.items())
+    links = "".join(
+        f'<div class="m c-{k}"><a class="m-top" href="/{k}/"' + (' aria-current="page"' if k == active else "")
+        + f'>{c["short"]}<svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1.5 1.5L6 6l4.5-4.5"/></svg></a><div class="m-drop">'
+        + "".join(f'<a href="{url(t)}">{icon(t)}{e(t["nav"])}</a>' for t in TOOLS if t["cat"] == k) + "</div></div>"
+        for k, c in CATS.items())
     return f"""<header class="top"><div class="wrap">
 <a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">FLOPPA <span>CONVERTER</span></a>
 <nav aria-label="Main">{links}</nav>
@@ -322,7 +325,7 @@ def header(active=""):
 
 
 def foot():
-    return f"""<footer id="kf-footer" data-by="Made by" data-links="All tools|/;Privacy|/privacy/;About|/about/;Source code|{GITHUB};Impressum|{IMPRINT}"
+    return f"""<footer id="kf-footer" data-by="Made by" data-links="All tools|/;Privacy|/privacy/;About|/about/;Source code|{GITHUB}"
   data-note="Your files never leave your device."></footer>
 <script src="/shared/kf-footer.js?v={asset_v('/shared/kf-footer.js')}" defer></script>
 </body>
@@ -459,20 +462,22 @@ def home():
                    + "".join(f'<a class="tile" href="{url(t)}">{icon(t)}<b>{e(t["nav"])}</b></a>' for t in TOOLS if t["cat"] == k)
                    + "</div></section>" for k, c in CATS.items())
     bars = "".join(f'<i style="--i:{i}"></i>' for i in range(28))
+    fan = "".join(f'<span class="doc k-{k}" style="--i:{i}">{n}</span>' for i, (n, k) in enumerate(
+        [("JPG", "image"), ("MP4", "video"), ("MP3", "audio"), ("PDF", "pdf"), ("PNG", "image"), ("MOV", "video"), ("WAV", "audio")]))
     body = f"""<main id="main" class="home">
 <div class="wrap">
 <h1>Drop your file. <em>It stays on your device.</em></h1>
+<ul class="promise"><li>No upload</li><li>No ads</li><li>No account</li><li>No watermark</li><li class="src"><a href="{GITHUB}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg>Open source: see the code<svg class="ext" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16L17 7M9.5 7H17v7.5"/></svg></a></li></ul>
 <div class="stage">
 <div class="bigdrop" id="bigdrop">
 <label class="ask"><input type="file" id="anyfile" multiple accept="image/*,video/*,audio/*,application/pdf,.pdf,.mkv,.mov,.flac,.m4a,.opus">
-<span class="show" id="show" aria-hidden="true"><span class="doc" id="doc-a">PNG</span><svg viewBox="0 0 64 24"><path d="M2 12h54M46 4l10 8-10 8"/></svg><span class="doc to" id="doc-b">WEBP</span></span>
-<b>Drop a file here</b><span class="btn">Choose a file</span></label>
+<span class="fan" aria-hidden="true">{fan}</span>
+<b>Drop a file here</b><span class="ask-sub">Images, videos, audio or PDFs</span><span class="btn">Choose a file</span></label>
 <div class="got" id="got" hidden><div class="got-file"><span class="doc" id="got-ext"></span><div><b id="got-name"></b><span id="got-size"></span></div><button type="button" class="x" id="got-x" aria-label="Pick another file">X</button></div>
 <p id="got-ask">What do you want to do?</p><div class="fits" id="fits">{fits}</div></div>
 </div>
-<a class="reccard" href="/audio/record/"><span class="bars" aria-hidden="true">{bars}</span><b>Record your voice</b><span class="go"><span class="rec-dot"></span>Open recorder</span></a>
+<a class="reccard" href="/audio/record/"><span class="bars" aria-hidden="true">{bars}</span><b>Record your voice</b><span class="ask-sub">WAV, MP3 or M4A</span><span class="go"><span class="rec-dot"></span>Open recorder</span></a>
 </div>
-<ul class="promise"><li>No upload</li><li>No ads</li><li>No account</li><li>No watermark</li><li>Open source</li></ul>
 <div class="rows">{rows}</div>
 </div>
 </main>

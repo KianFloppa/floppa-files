@@ -1,4 +1,4 @@
-/* KianFloppa universal footer v1.4.0 (2026-12-13)
+/* KianFloppa universal footer v1.4.0 (2027-01-01: Impressum link on every site, KianFloppa only once; 1.3.3: the link list is a named navigation area; 1.3.2: optional data-by)
  *
  * One footer for every KianFloppa site. Add these three lines to a page and nothing else:
  *   <link rel="stylesheet" href="/shared/kf-footer.css">
@@ -6,7 +6,7 @@
  *   <script src="/shared/kf-footer.js" defer></script>
  * data-links: "Label|href;Label|href" (only relative links or https links are used), keep it to 2-4 short labels
  * data-note:  one short line of site-specific small print (optional)
- * data-by:    the words before @KianFloppa (optional, default "Fan project by"; own projects use "Made by")
+ * data-by:    the words before @KianFloppa (optional, default "Fan project by"; the tool sites use "Made by")
  *
  * Layout (3 short lines, same on phone and desktop):
  *   Fan project by @KianFloppa  [Patreon icon]
@@ -20,6 +20,7 @@
   var HOME = "https://kianfloppa.pages.dev/";
   var PATREON = "https://www.patreon.com/c/kianfloppa";
   var EMAIL = "kianebusiness@proton.me";
+  var IMPRINT = "https://mein.online-impressum.de/kianfloppa/"; // legal notice, required in Germany (section 5 DDG): one click away on every page
   var SVG = "http://www.w3.org/2000/svg";
   function okHref(h) { return /^(#|\/(?!\/)|https:\/\/)[^\s"'<>]*$/.test(h || ""); }
   function link(label, href, external) {
@@ -63,7 +64,7 @@
     el.textContent = "";
     var by = document.createElement("p");
     by.className = "kf-by";
-    by.appendChild(document.createTextNode((el.getAttribute("data-by") || "Fan project by").trim() + " "));
+    by.appendChild(document.createTextNode((el.getAttribute("data-by") || "Fan project by").slice(0, 40) + " "));   // 1.3.2: data-by, e.g. "Made by" on the tool sites
     var me = link("@KianFloppa", HOME, false);
     me.className = "kf-name";
     me.addEventListener("click", confirmLeave);
@@ -76,17 +77,19 @@
     el.appendChild(by);
     var nav = document.createElement("nav");
     nav.className = "kf-links";
+    nav.setAttribute("aria-label", "Site links");
     (el.getAttribute("data-links") || "").split(";").map(function (p) { return p.split("|"); })
       .filter(function (p) { return p.length === 2 && p[0].trim() && okHref(p[1].trim()); })
       .forEach(function (p) { var h = p[1].trim(); nav.appendChild(link(p[0].trim(), h, /^https:/.test(h))); });
-    if (nav.children.length) el.appendChild(nav);
+    nav.appendChild(link("Impressum", IMPRINT, true)).title = "Legal notice (Impressum)";
+    el.appendChild(nav);
     var small = document.createElement("p");
     small.className = "kf-note";
     var mail = link(EMAIL, "mailto:" + EMAIL, false);
     mail.className = "kf-mail";
     small.appendChild(mail);
     var note = el.getAttribute("data-note");
-    small.appendChild(document.createTextNode(" · " + (note ? note + " " : "") + "© " + new Date().getFullYear() + " KianFloppa"));
+    small.appendChild(document.createTextNode(" · " + (note ? note + " " : "") + "© " + new Date().getFullYear()));
     el.appendChild(small);
   }
   function init() { var el = document.getElementById("kf-footer"); if (el) build(el); }

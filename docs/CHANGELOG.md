@@ -36,3 +36,9 @@ First version: 15 tools.
   A recorder card and icon tiles replace the long texts.
 - Share is an icon in the top bar of every page, with a check mark and "Link copied".
 - Impressum link in the footer. Patreon is only the icon in the footer now.
+
+## 1.3.1 (2027-01-01)
+- Top menu: white, clearly clickable, with a drop-down of all tools for image, video, audio and PDF.
+- Home: the drop box shows all kinds of files instead of one example and is as wide as the recorder; "No upload, no ads..." moved to the top;
+  "Open source: see the code" is a button to GitHub.
+- Footer 1.4.0, the same as on finals-data.app: the name only once, Impressum built in.
