@@ -1,0 +1,33 @@
+# Tells Bing, DuckDuckGo, Yandex and co. about the pages that changed today (Google does not use IndexNow, it reads sitemap.xml).
+name: indexnow
+on:
+  push: {branches: [main], paths: ['site/**']}
+  workflow_dispatch: {inputs: {all: {type: boolean, default: false, description: Send every page}}}
+permissions: {contents: read}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait until the new version is live, then send the changed pages
+        env: {ALL: "${{ inputs.all }}"}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time, urllib.request
+          host = "floppaconverter.pages.dev"; key = "7c1e5b0f4a9d4e26b8f3d2a6c05e91b7"
+          want = open("site/sitemap.xml").read()
+          get = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "floppa-indexnow"}), timeout=20).read().decode()
+          for _ in range(25):
+              try:
+                  if get(f"https://{host}/sitemap.xml") == want and get(f"https://{host}/{key}.txt").strip() == key: break
+              except Exception as err: print(err)
+              time.sleep(15)
+          else: raise SystemExit("the new version never went live")
+          rows = re.findall(r"<loc>(.*?)</loc><lastmod>(.*?)</lastmod>", want)
+          newest = max(d for _, d in rows)
+          urls = [u for u, d in rows if d == newest or os.environ["ALL"] == "true"]
+          body = json.dumps({"host": host, "key": key, "keyLocation": f"https://{host}/{key}.txt", "urlList": urls}).encode()
+          r = urllib.request.urlopen(urllib.request.Request("https://api.indexnow.org/indexnow", body, {"Content-Type": "application/json; charset=utf-8"}), timeout=30)
+          print(r.status, len(urls), "pages sent")
+          PY

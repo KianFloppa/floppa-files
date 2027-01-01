@@ -5,7 +5,7 @@ import { Input, Output, Conversion, BlobSource, BufferTarget, ALL_FORMATS, Mp3Ou
 import { getOpts, setStatus, fmtSize } from "./common.js";
 
 const $ = (id) => document.getElementById(id);
-const recBtn = $("rec-btn"), pauseBtn = $("rec-pause"), timeEl = $("rec-time"), meter = $("rec-meter"), wave = $("rec-wave");
+const recBtn = $("rec-btn"), pauseBtn = $("rec-pause"), cancelBtn = $("rec-cancel"), timeEl = $("rec-time"), meter = $("rec-meter"), wave = $("rec-wave");
 const takesEl = $("takes"), micSel = document.querySelector('select[name="mic"]'), clipEl = $("rec-clip");
 const infoEl = $("rec-info"), countEl = $("rec-count");
 let micKey = "";   // which mic + filter setting is open; the mic stays open between takes so they start instantly
@@ -13,7 +13,8 @@ let micKey = "";   // which mic + filter setting is open; the mic stays open bet
 let ctx = null, stream = null, node = null, src = null;
 let state = "idle";            // idle | count | rec | paused
 let chunks = [], frames = 0, rate = 48000, chans = 1, peak = 0, clipped = false, level = 0;
-let takeNo = 0, countTimer = null;
+let takeNo = 0, countTimer = null, endedAt = new Date();
+const takes = [];              // { li, no, size, saved }, newest last
 
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}.${Math.floor((s * 10) % 10)}`;
 
@@ -106,9 +107,10 @@ function draw() {
 }
 
 function setUi() {
-  recBtn.textContent = state === "idle" ? "Start recording" : state === "count" ? "Cancel" : "Stop and save take";
+  recBtn.textContent = state === "idle" ? "Start recording" : state === "count" ? "Cancel" : "Stop and save";
   recBtn.classList.toggle("live", state === "rec" || state === "paused");
   pauseBtn.hidden = !(state === "rec" || state === "paused");
+  cancelBtn.hidden = pauseBtn.hidden;
   pauseBtn.textContent = state === "paused" ? "Resume" : "Pause";
   $("rec-box").dataset.state = state;
   micSel.disabled = state !== "idle";
@@ -145,10 +147,29 @@ async function start() {
 function stop() {
   if (countTimer) { clearInterval(countTimer); countTimer = null; }
   const had = state === "rec" || state === "paused";
+  if (had) endedAt = new Date();
   state = "idle";
   setUi();   // the mic stays open (live meter) so the next take starts right away
   if (had && frames > rate * 0.2) addTake();
   else if (had) setStatus("That take was too short to keep.");
+}
+
+// Throws the take away. It can still be brought back until the next recording starts, in case of a wrong click.
+function cancel() {
+  if (state === "idle") return;
+  const had = (state === "rec" || state === "paused") && frames > rate * 0.2;
+  if (countTimer) { clearInterval(countTimer); countTimer = null; }
+  if (had) endedAt = new Date();
+  state = "idle";
+  bars.length = 0;
+  setUi();
+  setStatus("Canceled.");
+  if (!had) return;
+  setStatus("Take thrown away. ");
+  const back = document.createElement("button");
+  back.type = "button"; back.className = "btn-line btn-small"; back.textContent = "Bring it back";
+  back.onclick = () => { setStatus(""); addTake(); };
+  $("status").append(back);
 }
 
 // ---- takes ----
@@ -187,19 +208,41 @@ async function encode(wav, fmt) {
   return new Blob([out.target.buffer], { type: fmt === "mp3" ? "audio/mpeg" : "audio/mp4" });
 }
 
+// The list: sorting, and which takes are not downloaded yet (they only exist in this page).
+const SORTS = { new: (a, b) => b.no - a.no, old: (a, b) => a.no - b.no, big: (a, b) => b.size - a.size || b.no - a.no, small: (a, b) => a.size - b.size || b.no - a.no };
+const unsaved = () => takes.filter((t) => !t.saved).length;
+function place(t) {  // moves only this take, so another one that is playing keeps playing
+  const next = [...takesEl.children].map((li) => takes.find((x) => x.li === li)).find((x) => x && x !== t && SORTS[$("take-sort").value](t, x) < 0);
+  const before = next ? next.li : null;
+  if (t.li.parentNode !== takesEl || t.li.nextSibling !== before) takesEl.insertBefore(t.li, before);
+}
+function updateTakes() {
+  $("takebar").hidden = !takes.length;
+  $("take-sortbox").hidden = takes.length < 2;
+  const n = unsaved(), sum = $("take-sum");
+  sum.textContent = `${takes.length} take${takes.length === 1 ? "" : "s"}, ` + (n ? `${n} not downloaded yet: gone when you close or reload this page` : "all downloaded");
+  sum.className = n ? "warn" : "";
+  for (const t of takes) t.li.classList.toggle("saved", t.saved);
+}
+$("take-sort").onchange = () => { takesEl.append(...[...takes].sort(SORTS[$("take-sort").value]).map((t) => t.li)); };
+
 async function addTake() {
   takeNo += 1;
   const secs = frames / rate, fmt = getOpts().format || "wav", wasClipped = clipped, pk = peak;
-  const d = new Date(), z = (n) => String(n).padStart(2, "0");
+  const d = endedAt, z = (n) => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}`;
   const name = `Voiceover ${stamp} take ${takeNo}.${fmt}`;
   const li = document.createElement("li");
   li.innerHTML = `<div class="thumb">${String(takeNo).padStart(2, "0")}</div><div><div class="name"></div><div class="info"></div><audio controls preload="metadata"></audio></div><div class="acts"><a class="btn btn-small" download>Download</a><button type="button" class="x" title="Delete this take">X</button></div>`;
   li.querySelector(".name").textContent = name;
   const info = li.querySelector(".info");
-  info.textContent = `${fmtTime(secs)} · saving...`;
-  takesEl.prepend(li);
-  li.querySelector(".x").onclick = () => { const a = li.querySelector("a"); if (a.href) URL.revokeObjectURL(a.href); li.remove(); };
+  info.textContent = `${fmtTime(secs)} · preparing...`;
+  const take = { li, no: takeNo, size: 0, saved: false };
+  takes.push(take);
+  place(take); updateTakes();
+  const at = `finished ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+  li.querySelector("a").addEventListener("click", () => { take.saved = true; updateTakes(); });
+  li.querySelector(".x").onclick = () => { const a = li.querySelector("a"); if (a.href) URL.revokeObjectURL(a.href); takes.splice(takes.indexOf(take), 1); li.remove(); updateTakes(); };
   try {
     const wav = wavBlob();
     chunks = [];
@@ -208,8 +251,9 @@ async function addTake() {
     li.querySelector("audio").src = href;
     const a = li.querySelector("a");
     a.href = href; a.download = name;
+    take.size = blob.size; if (takes.includes(take)) place(take);
     const loud = 20 * Math.log10(pk || 1e-9);
-    info.innerHTML = `${fmtTime(secs)} · ${fmtSize(blob.size)} · loudest ${loud.toFixed(1)} dB` +
+    info.innerHTML = `${at} · ${fmtTime(secs)} · ${fmtSize(blob.size)} · loudest ${loud.toFixed(1)} dB` +
       (wasClipped ? ' · <span class="err">too loud in places (clipped): move back a bit or turn the mic down</span>'
         : loud < -18 ? ' · <span class="bigger">quiet: move closer or turn the mic up</span>' : ' · <span class="smaller">good level</span>');
   } catch (err) {
@@ -219,7 +263,9 @@ async function addTake() {
 
 recBtn.onclick = () => (state === "idle" ? start() : stop());
 pauseBtn.onclick = () => { state = state === "rec" ? "paused" : "rec"; setUi(); };
+cancelBtn.onclick = cancel;
 document.addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && state !== "idle") { e.preventDefault(); cancel(); return; }
   if (e.code !== "Space" || e.repeat || /^(INPUT|SELECT|TEXTAREA|BUTTON|AUDIO|A)$/.test(e.target.tagName)) return;
   e.preventDefault();
   state === "idle" ? start() : stop();
@@ -227,7 +273,7 @@ document.addEventListener("keydown", (e) => {
 micSel.addEventListener("change", () => { if (ctx && state === "idle") openMic().catch(() => {}); });
 document.querySelector('input[name="clean"]').addEventListener("change", () => { if (ctx && state === "idle") openMic().catch(() => {}); });
 window.addEventListener("pagehide", closeMic);
-window.addEventListener("beforeunload", (e) => { if (state === "rec" || state === "paused" || takesEl.children.length) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (state === "rec" || state === "paused" || unsaved()) { e.preventDefault(); e.returnValue = true; } });
 
 if (!navigator.mediaDevices || !window.AudioWorkletNode) {
   recBtn.disabled = true;

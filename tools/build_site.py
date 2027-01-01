@@ -30,6 +30,7 @@ NAME = "Floppa Converter"
 MANAGER = "https://floppafilemanager.pages.dev/"  # Floppa Files, the file manager (app/)
 GITHUB = "https://github.com/KianFloppa/floppa-files"
 PATREON = "https://patreon.com/kianfloppa"
+INDEXNOW = "7c1e5b0f4a9d4e26b8f3d2a6c05e91b7"  # public key file for IndexNow (Bing, DuckDuckGo, Yandex)
 BING = "9A0A752A0233CA00ADC194C65C154B3F"  # same Bing Webmaster code on every KianFloppa site
 TODAY = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Berlin")).date().isoformat()
 e = html.escape
@@ -206,10 +207,10 @@ TOOLS = [
          + check("countin", "Count down 3 seconds before recording", True)
          + check("clean", "Voice filters (noise and echo removal, auto volume)", False),
          notice="Voice filters are off by default: they can make a voice sound thin and muffled. Turn them on for calls in noisy rooms.",
-         steps=["Pick your microphone and allow the browser to use it.", "Press Start recording (or Space) and speak. Watch the meter: stay out of the red.", "Press Stop and save take, listen to it and download the best take."],
+         steps=["Pick your microphone and allow the browser to use it.", "Press Start recording (or Space) and speak. Watch the meter: stay out of the red.", "Press Stop and save, listen to it and download the best take. Messed up? Cancel throws the take away."],
          faq=[("Is my recording uploaded?", "No. The sound goes from your microphone into this page and stays in your browser until you download it."),
               ("Why is my voice too quiet or clipped?", "Each take shows its loudest level. Aim for the meter to peak around three quarters. If a take says clipped, move back a bit or turn the microphone down in your system sound settings."),
-              ("Can I record several takes?", "Yes. Every take is kept in the list until you close the page, so you can record again and download the best one.")]),
+              ("Can I record several takes?", "Yes. Every take is kept in the list until you close or reload the page, so you can record again and download the best one. Takes you have not downloaded are marked, and the browser asks before you leave while there are any.")]),
     # ---------------- pdf ----------------
     dict(cat="pdf", slug="merge", tool="pdf-merge", nav="Merge PDF",
          title="Merge PDF files online for free, without uploading",
@@ -301,6 +302,7 @@ def head(title, desc, path, ld, scripts=()):
 <link rel="preload" href="/fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/site.css?v={asset_v('/assets/site.css')}">
+<script src="/assets/share.js?v={asset_v('/assets/share.js')}" defer></script>
 <link rel="stylesheet" href="/shared/kf-footer.css?v={asset_v('/shared/kf-footer.css')}">
 <meta name="msvalidate.01" content="{BING}">
 {ldj}{sc}</head>
@@ -328,6 +330,9 @@ def foot():
 
 
 AUTHOR = {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}
+
+
+SHARE = '<button type="button" class="btn-line btn-small share" data-share hidden>Share</button>'  # src/js/share.js: phone share menu, or copies the link
 
 
 def crumbs_ld(items):
@@ -373,14 +378,14 @@ def tool_page(t):
     order = ' data-order="1"' if t.get("order") else ""
     if t.get("rec"):
         left = """<div class="recbox" id="rec-box" data-state="idle">
-<div class="rec-count" id="rec-count" hidden>3</div>
 <div class="rec-top"><span class="rec-dot"></span><b class="rec-time" id="rec-time">0:00.0</b><span class="err" id="rec-clip" hidden>Too loud: clipping</span></div>
-<canvas id="rec-wave" width="900" height="120" aria-hidden="true"></canvas>
+<div class="rec-stage"><canvas id="rec-wave" width="900" height="120" aria-hidden="true"></canvas><div class="rec-count" id="rec-count" hidden>3</div></div>
 <div class="rec-meter" id="rec-meter" aria-hidden="true"><i></i></div>
-<div class="rec-acts"><button type="button" class="btn" id="rec-btn">Start recording</button> <button type="button" class="btn-line" id="rec-pause" hidden>Pause</button></div>
+<div class="rec-acts"><button type="button" class="btn" id="rec-btn">Start recording</button> <button type="button" class="btn-line" id="rec-pause" hidden>Pause</button> <button type="button" class="btn-line rec-cancel" id="rec-cancel" hidden>Cancel</button></div>
 <p class="rec-info muted" id="rec-info"></p>
-<p class="muted rec-key">Space starts and stops. Nothing is uploaded.</p>
+<p class="muted rec-key">Space starts and stops, Esc cancels. Nothing is uploaded.</p>
 </div>
+<div class="takebar" id="takebar" hidden><span id="take-sum"></span><label id="take-sortbox">Sort <select id="take-sort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="big">Biggest first</option><option value="small">Smallest first</option></select></label></div>
 <ul class="files takes" id="takes" aria-live="polite"></ul>"""
         run_btn = ""
     else:
@@ -392,7 +397,7 @@ def tool_page(t):
         run_btn = f'<button type="button" class="btn run" id="run" disabled>{RUN_LABEL[t["tool"]]}</button>' 
     body = f"""<main id="main" class="tool" data-tool="{t['tool']}"{order}>
 <div class="wrap">
-<p class="crumbs"><a href="/">{NAME}</a> / <a href="/{t['cat']}/">{c['name']}</a></p>
+<p class="crumbs"><a href="/">{NAME}</a> / <a href="/{t['cat']}/">{c['name']}</a>{SHARE}</p>
 <h1>{e(t['h1'])}</h1>
 <p class="lede">{e(t['lede'])}</p>
 <div class="tool-grid">
@@ -437,7 +442,7 @@ def home():
 <div class="wrap hero">
 <h1>Convert, compress and record. Nothing gets uploaded.</h1>
 <p class="lede">Images, videos, audio and PDFs, plus a voice recorder, right in your browser. Your files stay on your device, so it is private, fast and free of limits.</p>
-<ul class="promise"><li>No upload</li><li>No ads</li><li>No account</li><li>No watermark</li><li>Open source</li></ul>
+<ul class="promise"><li>No upload</li><li>No ads</li><li>No account</li><li>No watermark</li><li>Open source</li><li class="share-li">{SHARE}</li></ul>
 <div class="cats">{cats}</div>
 <div class="why">
 <div><b>Your files stay yours</b><span>Everything happens on your device. There is no server that could see, keep or leak your files.</span></div>
@@ -542,6 +547,7 @@ HEADERS = f"""# Security headers (generated by tools/build_site.py, edit it ther
 def build():
     (OUT / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy(SRC / "css" / "site.css", OUT / "assets" / "site.css")
+    shutil.copy(SRC / "js" / "share.js", OUT / "assets" / "share.js")
     pages = {"/": home()}
     for k, c in CATS.items():
         pages[f"/{k}/"] = cat_page(k, c)
@@ -569,6 +575,7 @@ def build():
     urls = "".join(f"<url><loc>{HOST}{p}</loc><lastmod>{lm[p]['date']}</lastmod></url>\n" for p in pages)
     (OUT / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
     (OUT / "_headers").write_text(HEADERS)
+    (OUT / f"{INDEXNOW}.txt").write_text(INDEXNOW)  # .github/workflows/indexnow.yml tells Bing & co. about changed pages
     (OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {HOST}/sitemap.xml\n")
     llms = f"# {NAME}\n\n> Free, open-source file tools that run fully in the browser (no upload): convert and compress images, videos, audio and PDFs, record your voice. Formerly called Floppa Files.\n\n"
     for k, c in CATS.items():

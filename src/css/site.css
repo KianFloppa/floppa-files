@@ -6,7 +6,8 @@
 @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url("/fonts/atkinson-hyperlegible-latin-700-normal.woff2") format("woff2"); }
 
 :root {
-  --page: #1a1d21;
+  --page: #000;      /* the middle of every page */
+  --bar: #1a1d21;    /* top bar and footer */
   --panel: #23272d;
   --panel2: #1e2226;
   --line: #343a42;
@@ -44,7 +45,9 @@ h3 { font: 600 19px/1.3 var(--display); margin: 0 0 6px; }
 .muted { color: var(--muted); margin: 0; }
 
 /* top bar */
-.top { border-bottom: 1px solid var(--line); }
+.top { border-bottom: 1px solid var(--line); background: var(--bar); }
+/* the universal footer as a full-width bar in the same gray (shared/kf-footer.css stays untouched) */
+#kf-footer { max-width: none; margin-top: 48px; background: var(--bar); border-top: 1px solid var(--line); }
 .top .wrap { display: flex; align-items: center; gap: 28px; padding-top: 16px; padding-bottom: 16px; }
 .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; font: 700 20px/1 var(--display); letter-spacing: 1.5px; white-space: nowrap; }
 .brand:hover { color: var(--text); }
@@ -195,11 +198,22 @@ h3 { font: 600 19px/1.3 var(--display); margin: 0 0 6px; }
 .rec-acts { display: flex; gap: 10px; flex-wrap: wrap; }
 .rec-acts .btn.live { background: #ff4d4d; color: #fff; }
 .rec-key { font-size: 14px; margin: 12px 0 0; }
+.takebar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 18px 0 -8px; font-size: 14.5px; color: var(--muted); }
+.takebar .warn { color: var(--warn); font-weight: 700; }
+.takebar label { display: flex; align-items: center; gap: 8px; }
+.takebar select { padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: #15181b; color: var(--text); font: 15px var(--body); }
+.takes li { border-left: 3px solid var(--warn); }
+.takes li.saved { border-left-color: var(--good); }
 .takes audio { width: 100%; height: 36px; margin-top: 6px; }
 .takes li { grid-template-columns: 56px minmax(0, 1fr) auto; }
 .rec-top .err { color: var(--bad); font-weight: 700; font-size: 14px; }
-.recbox { position: relative; }
-.rec-count { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; border-radius: 14px; background: rgba(15, 17, 19, .82); font: 800 150px/1 var(--display); color: var(--on); text-shadow: 0 0 40px rgba(255, 159, 67, .45); pointer-events: none; }
+.rec-stage { position: relative; }   /* the countdown covers only the waveform, never the buttons */
+.rec-cancel:hover { border-color: var(--bad); color: var(--bad); }
+.share { padding: 6px 12px; font-size: 13px; }
+.crumbs { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.crumbs .share { margin-left: auto; }
+.promise .share-li::before { display: none; }
+.rec-count { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: #15181b; font: 800 84px/1 var(--display); color: var(--on); text-shadow: 0 0 40px rgba(255, 159, 67, .45); pointer-events: none; }
 .rec-count[hidden] { display: none; }
 .rec-count b { display: block; animation: rectick 1s ease-out; }
 @keyframes rectick { 0% { transform: scale(1.6); opacity: 0; } 18% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { transform: scale(.85); opacity: .2; } }

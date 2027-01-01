@@ -21,3 +21,12 @@ First version: 15 tools.
 - Privacy page says that the recorder remembers the chosen microphone in the browser.
 - Removed the claim that tools work offline: codecs are loaded when a tool first needs them.
 - Mediabunny 1.66.8.
+
+## 1.2.0 (2027-01-01)
+- Voice recorder: a Cancel button next to Pause throws the take away (Esc too), with "Bring it back" in case of a wrong click.
+- The countdown covers only the waveform, so Cancel is always clear and clickable.
+- Black pages; the top bar and the footer stay gray.
+- A small Share button on the home page and every tool: share menu on phones, copies the link on PC.
+- Changed pages are sent to Bing, DuckDuckGo and co. after every update (IndexNow).
+- Takes show when they finished, can be sorted (newest, oldest, biggest, smallest) and are marked until you download them.
+  The browser asks before you leave only while something is really unsaved.
