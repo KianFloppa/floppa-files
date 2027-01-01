@@ -1,0 +1,47 @@
+   Compiling floppa-files v0.1.11 (D:\a\floppa-files\floppa-files\app)
+   Compiling floppa-window v1.0.0 (D:\a\floppa-files\floppa-files\app\window)
+warning: variant `Phone` is never constructed
+  --> src\plat\mod.rs:29:5
+   |
+24 | pub enum What {
+   |          ---- variant in this enum
+...
+29 |     Phone,
+   |     ^^^^^
+   |
+   = note: `What` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `floppa-files` (bin "FloppaFiles" test) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 58.60s
+     Running unittests src\main.rs (target\release\build\floppa-files/19ff7612c331465b\out\FloppaFiles-19ff7612c331465b.exe)
+
+running 25 tests
+test fsx::tests::words ... ok
+test fsx::tests::order ... ok
+test fsx::tests::searching_goes_into_folders ... ok
+test ops::tests::a_file_never_replaces_a_folder ... ok
+test fsx::tests::searching_by_size_date_kind_and_inside ... ok
+test ops::tests::copy_next_to_the_original_makes_a_second_one ... ok
+test ops::tests::copy_a_folder_with_everything_in_it ... ok
+test ops::tests::folders_come_together_and_skipped_files_are_never_lost ... ok
+test ops::tests::names ... ok
+test ops::tests::many_new_names_and_back ... ok
+test ops::tests::not_into_itself ... ok
+test ops::tests::tidy_paths ... ok
+test ops::tests::stopped_leaves_no_half_file ... ok
+test ops::tests::each_answer_when_a_name_is_taken ... ok
+test ops::tests::undo_puts_things_back_but_never_over_something_new ... ok
+test packed::tests::look_inside_and_take_out ... ok
+test ops::tests::undo_and_again ... ok
+test plat::imp::tests::trash_and_back ... ok
+test packed::tests::put_in_and_remove ... ok
+test prefs::tests::survive_a_restart_and_a_damaged_file ... ok
+test thumbs::tests::small_and_never_broken ... ok
+test update::tests::only_newer_and_only_undamaged ... ok
+test plat::imp::tests::what_windows_says ... ok
+test plat::imp::tests::hears_changes ... ok
+test ops::tests::pack_and_unpack ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
