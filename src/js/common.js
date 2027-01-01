@@ -382,6 +382,8 @@ export function setup(t) {
   });
   applyVisible();
   updateBar();
+  // files dropped on the home page (src/js/home.js opens the tool with them)
+  if (window.ffFiles) setTimeout(() => { const f = window.ffFiles; window.ffFiles = null; addFiles(f); }, 0);
 }
 
 function applyVisible() {

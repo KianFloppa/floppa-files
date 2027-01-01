@@ -29,7 +29,7 @@ HOST = "https://floppaconverter.pages.dev"
 NAME = "Floppa Converter"
 MANAGER = "https://floppafilemanager.pages.dev/"  # Floppa Files, the file manager (app/)
 GITHUB = "https://github.com/KianFloppa/floppa-files"
-PATREON = "https://patreon.com/kianfloppa"
+IMPRINT = "https://mein.online-impressum.de/kianfloppa/"
 INDEXNOW = "7c1e5b0f4a9d4e26b8f3d2a6c05e91b7"  # public key file for IndexNow (Bing, DuckDuckGo, Yandex)
 BING = "9A0A752A0233CA00ADC194C65C154B3F"  # same Bing Webmaster code on every KianFloppa site
 TODAY = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Berlin")).date().isoformat()
@@ -316,12 +316,13 @@ def header(active=""):
     return f"""<header class="top"><div class="wrap">
 <a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">FLOPPA <span>CONVERTER</span></a>
 <nav aria-label="Main">{links}</nav>
+<button type="button" class="share" data-share hidden aria-label="Share this page" title="Share"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="s-net"><path d="M8.6 10.7l6.8-3.9M8.6 13.3l6.8 3.9"/><circle cx="6" cy="12" r="2.8"/><circle cx="18" cy="5.3" r="2.8"/><circle cx="18" cy="18.7" r="2.8"/></g><path class="s-ok" d="M5 12.8l4.6 4.6L19.4 7.2"/></svg><span class="share-tip" role="status"></span></button>
 </div></header>
 """
 
 
 def foot():
-    return f"""<footer id="kf-footer" data-by="Made by" data-links="All tools|/;Privacy|/privacy/;About|/about/;Source code|{GITHUB}"
+    return f"""<footer id="kf-footer" data-by="Made by" data-links="All tools|/;Privacy|/privacy/;About|/about/;Source code|{GITHUB};Impressum|{IMPRINT}"
   data-note="Your files never leave your device."></footer>
 <script src="/shared/kf-footer.js?v={asset_v('/shared/kf-footer.js')}" defer></script>
 </body>
@@ -330,9 +331,6 @@ def foot():
 
 
 AUTHOR = {"@type": "Person", "name": "KianFloppa", "url": "https://kianfloppa.pages.dev/"}
-
-
-SHARE = '<button type="button" class="btn-line btn-small share" data-share hidden>Share</button>'  # src/js/share.js: phone share menu, or copies the link
 
 
 def crumbs_ld(items):
@@ -397,7 +395,7 @@ def tool_page(t):
         run_btn = f'<button type="button" class="btn run" id="run" disabled>{RUN_LABEL[t["tool"]]}</button>' 
     body = f"""<main id="main" class="tool" data-tool="{t['tool']}"{order}>
 <div class="wrap">
-<p class="crumbs"><a href="/">{NAME}</a> / <a href="/{t['cat']}/">{c['name']}</a>{SHARE}</p>
+<p class="crumbs"><a href="/">{NAME}</a> / <a href="/{t['cat']}/">{c['name']}</a></p>
 <h1>{e(t['h1'])}</h1>
 <p class="lede">{e(t['lede'])}</p>
 <div class="tool-grid">
@@ -426,9 +424,27 @@ def tool_page(t):
     return head(f"{t['title']} | {NAME}", desc, path, ld, [f"/assets/{t.get('bundle') or BUNDLE[t['cat']]}.js"]) + header(t["cat"]) + body + foot()
 
 
-def cat_block(k, c):
-    items = "".join(f'<li><a href="{url(t)}">{e(t["nav"])}<span>{e(t["short"])}</span></a></li>' for t in TOOLS if t["cat"] == k)
-    return f'<section class="cat"><h2><i>{c["tag"]}</i><a href="/{k}/" style="text-decoration:none">{c["name"]}</a></h2><ul>{items}</ul></section>'
+# line icons, 24 x 24, drawn in the text color
+ICON = {
+    "compress": '<path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/>',
+    "convert": '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>',
+    "resize": '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+    "trim": '<circle cx="6" cy="6.5" r="2.5"/><circle cx="6" cy="17.5" r="2.5"/><path d="M8.2 8L20 17.5M8.2 16L20 6.5"/>',
+    "to-gif": '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.5v5l4.5-2.5z"/>',
+    "extract": '<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+    "record": '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V21"/>',
+    "merge": '<path d="M5 4v4a4 4 0 0 0 4 4h11M5 20v-4a4 4 0 0 1 4-4M16 8l4 4-4 4"/>',
+    "split": '<path d="M4 12h7M11 12l6-6h3M11 12l6 6h3M17 3l3 3-3 3M17 15l3 3-3 3"/>',
+    "images-to-pdf": '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17l5-4 3.5 3 3-2.5L21 18"/>',
+    "to-images": '<path d="M13 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V9zM13 3v6h6"/>',
+}
+# which dropped files a tool can take (home page drop box)
+KINDS = {"image": "image", "video": "video", "audio": "audio", "pdf": "pdf"}
+TAKES = {"aud-extract": "video", "pdf-images": "image", "pdf-merge": "pdf image+pdf", "aud-record": ""}
+
+
+def icon(t):
+    return f'<svg viewBox="0 0 24 24" aria-hidden="true">{ICON[t["slug"]]}</svg>'
 
 
 def home():
@@ -437,27 +453,31 @@ def home():
           {"@context": "https://schema.org", "@type": "WebApplication", "name": NAME, "url": HOST + "/", "description": desc,
            "applicationCategory": "MultimediaApplication", "operatingSystem": "Any (runs in the browser)", "isAccessibleForFree": True,
            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "author": AUTHOR, "sameAs": [GITHUB]}]
-    cats = "".join(cat_block(k, c) for k, c in CATS.items())
-    body = f"""<main id="main">
-<div class="wrap hero">
-<h1>Convert, compress and record. Nothing gets uploaded.</h1>
-<p class="lede">Images, videos, audio and PDFs, plus a voice recorder, right in your browser. Your files stay on your device, so it is private, fast and free of limits.</p>
-<ul class="promise"><li>No upload</li><li>No ads</li><li>No account</li><li>No watermark</li><li>Open source</li><li class="share-li">{SHARE}</li></ul>
-<div class="cats">{cats}</div>
-<div class="why">
-<div><b>Your files stay yours</b><span>Everything happens on your device. There is no server that could see, keep or leak your files.</span></div>
-<div><b>Fast, even with big files</b><span>No waiting for uploads. Videos use your graphics chip, images use fast compiled codecs (WebAssembly).</span></div>
-<div><b>Free without catches</b><span>No daily limits, no file size paywall, no premium tier. It costs almost nothing to run, so it stays free.</span></div>
+    fits = "".join(f'<a href="{url(t)}" data-takes="{TAKES.get(t["tool"], KINDS[t["cat"]])}"{"" if t["multi"] else " data-one"} hidden>{icon(t)}{e(t["nav"])}</a>'
+                   for t in TOOLS if not t.get("rec"))
+    rows = "".join(f'<section class="row c-{k}"><h2><a href="/{k}/">{c["short"]}</a></h2><div class="tiles">'
+                   + "".join(f'<a class="tile" href="{url(t)}">{icon(t)}<b>{e(t["nav"])}</b></a>' for t in TOOLS if t["cat"] == k)
+                   + "</div></section>" for k, c in CATS.items())
+    bars = "".join(f'<i style="--i:{i}"></i>' for i in range(28))
+    body = f"""<main id="main" class="home">
+<div class="wrap">
+<h1>Drop your file. <em>It stays on your device.</em></h1>
+<div class="stage">
+<div class="bigdrop" id="bigdrop">
+<label class="ask"><input type="file" id="anyfile" multiple accept="image/*,video/*,audio/*,application/pdf,.pdf,.mkv,.mov,.flac,.m4a,.opus">
+<span class="show" id="show" aria-hidden="true"><span class="doc" id="doc-a">PNG</span><svg viewBox="0 0 64 24"><path d="M2 12h54M46 4l10 8-10 8"/></svg><span class="doc to" id="doc-b">WEBP</span></span>
+<b>Drop a file here</b><span class="btn">Choose a file</span></label>
+<div class="got" id="got" hidden><div class="got-file"><span class="doc" id="got-ext"></span><div><b id="got-name"></b><span id="got-size"></span></div><button type="button" class="x" id="got-x" aria-label="Pick another file">X</button></div>
+<p id="got-ask">What do you want to do?</p><div class="fits" id="fits">{fits}</div></div>
 </div>
-<p class="muted" style="margin:22px 0">Looking for the file manager? <a href="{MANAGER}" rel="noopener">Floppa Files</a> is a free app for Windows 11 and Linux.</p>
-<div class="support">
-<p><b>Free and ad-free.</b> Made by KianFloppa. Support on Patreon means more time for {NAME} and my other game projects and content.</p>
-<a class="btn-line" href="{PATREON}" rel="noopener">Support on Patreon</a>
+<a class="reccard" href="/audio/record/"><span class="bars" aria-hidden="true">{bars}</span><b>Record your voice</b><span class="go"><span class="rec-dot"></span>Open recorder</span></a>
 </div>
+<ul class="promise"><li>No upload</li><li>No ads</li><li>No account</li><li>No watermark</li><li>Open source</li></ul>
+<div class="rows">{rows}</div>
 </div>
 </main>
 """
-    return head(f"{NAME}: free image, video, audio and PDF converter, no upload", desc, "/", ld) + header() + body + foot()
+    return head(f"{NAME}: free image, video, audio and PDF converter, no upload", desc, "/", ld, ["/assets/home.js"]) + header() + body + foot()
 
 
 def cat_page(k, c):
@@ -465,7 +485,7 @@ def cat_page(k, c):
     ld = [crumbs_ld([(NAME, "/"), (c["name"], path)])]
     cards = "".join(
         f'<section class="cat"><h2><a href="{url(t)}" style="text-decoration:none">{e(t["h1"])}</a></h2>'
-        f'<p class="muted" style="font-size:15px">{e(t["lede"])}</p><p style="margin:12px 0 6px"><a class="btn-line btn-small" href="{url(t)}">Open</a></p></section>'
+        f'<p class="muted" style="font-size:15px">{e(t["short"])}</p><p style="margin:12px 0 6px"><a class="btn-line btn-small" href="{url(t)}">Open</a></p></section>'
         for t in TOOLS if t["cat"] == k)
     body = f"""<main id="main"><div class="wrap">
 <p class="crumbs"><a href="/">{NAME}</a></p>
@@ -506,8 +526,6 @@ ABOUT = f"""<p class="lede">{NAME} is a free, open-source set of file tools for 
 <li>PDFs: pdf-lib and PDF.js.</li>
 </ul>
 <p>The full source code and the licenses are on <a href="{GITHUB}" rel="noopener">GitHub</a>.</p>
-<h2>Support</h2>
-<p>{NAME} has no ads. If it saved you time, <a href="{PATREON}" rel="noopener">support on Patreon</a> helps me spend more time on it and my other game projects and content.</p>
 """
 
 
@@ -547,7 +565,8 @@ HEADERS = f"""# Security headers (generated by tools/build_site.py, edit it ther
 def build():
     (OUT / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy(SRC / "css" / "site.css", OUT / "assets" / "site.css")
-    shutil.copy(SRC / "js" / "share.js", OUT / "assets" / "share.js")
+    for js in ("share.js", "home.js"):
+        shutil.copy(SRC / "js" / js, OUT / "assets" / js)
     pages = {"/": home()}
     for k, c in CATS.items():
         pages[f"/{k}/"] = cat_page(k, c)

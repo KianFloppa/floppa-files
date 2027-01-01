@@ -30,3 +30,9 @@ First version: 15 tools.
 - Changed pages are sent to Bing, DuckDuckGo and co. after every update (IndexNow).
 - Takes show when they finished, can be sorted (newest, oldest, biggest, smallest) and are marked until you download them.
   The browser asks before you leave only while something is really unsaved.
+
+## 1.3.0 (2027-01-01)
+- New home page: drop any file and it shows only the tools that fit, then opens one with the file already in it (no upload, no copy).
+  A recorder card and icon tiles replace the long texts.
+- Share is an icon in the top bar of every page, with a check mark and "Link copied".
+- Impressum link in the footer. Patreon is only the icon in the footer now.

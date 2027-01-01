@@ -1,6 +1,6 @@
 {
   "name": "floppa-converter",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Free browser file converter and voice recorder (images, videos, audio, PDFs) that never upload your files.",
   "scripts": {
     "build": "node tools/copy_wasm.mjs && node tools/bundle.mjs && python3 tools/build_site.py"
