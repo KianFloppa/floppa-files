@@ -42,3 +42,6 @@ First version: 15 tools.
 - Home: the drop box shows all kinds of files instead of one example and is as wide as the recorder; "No upload, no ads..." moved to the top;
   "Open source: see the code" is a button to GitHub.
 - Footer 1.4.0, the same as on finals-data.app: the name only once, Impressum built in.
+
+## 1.3.2 (2027-01-02)
+- Other names (Floppa File Converter, FF Converter, F File Converter) on the About page, in the search data and in llms.txt.

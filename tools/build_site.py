@@ -452,8 +452,8 @@ def icon(t):
 
 def home():
     desc = "Free file converter in your browser: convert and compress images, videos, audio and PDFs, or record your voice. No upload, no ads, no account."
-    ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": NAME, "url": HOST + "/", "author": AUTHOR},
-          {"@context": "https://schema.org", "@type": "WebApplication", "name": NAME, "url": HOST + "/", "description": desc,
+    ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": NAME, "alternateName": ALSO, "url": HOST + "/", "author": AUTHOR},
+          {"@context": "https://schema.org", "@type": "WebApplication", "name": NAME, "alternateName": ALSO, "url": HOST + "/", "description": desc,
            "applicationCategory": "MultimediaApplication", "operatingSystem": "Any (runs in the browser)", "isAccessibleForFree": True,
            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "author": AUTHOR, "sameAs": [GITHUB]}]
     fits = "".join(f'<a href="{url(t)}" data-takes="{TAKES.get(t["tool"], KINDS[t["cat"]])}"{"" if t["multi"] else " data-one"} hidden>{icon(t)}{e(t["nav"])}</a>'
@@ -519,6 +519,8 @@ PRIVACY = f"""<p class="lede">Short version: your files never leave your device,
 <p class="muted" style="margin-top:24px">Last changed 2026-12-31.</p>
 """
 
+# other names people may search for; shown on the About page, in the search data and in llms.txt
+ALSO = ["Floppa File Converter", "FF Converter", "F File Converter"]
 ABOUT = f"""<p class="lede">{NAME} is a free, open-source set of file tools for images, videos, audio and PDFs, with a voice recorder, that run entirely in your browser.</p>
 <h2>Why</h2>
 <p>Most "free" online converters upload your files to their servers, show ads, add watermarks or stop you after a few files a day. Modern browsers can do this work themselves, so {NAME} does exactly that: no upload, no limits, no ads.</p>
@@ -580,7 +582,7 @@ def build():
     pages["/privacy/"] = text_page("/privacy/", "Privacy policy", "Privacy policy",
                                    "Floppa Converter runs in your browser: your files are never uploaded or stored. No cookies, no analytics, no trackers.", PRIVACY)
     pages["/about/"] = text_page("/about/", "About", f"About {NAME}",
-                                 "What Floppa Converter is, why it never uploads your files and which open-source codecs it uses.", ABOUT)
+                                 "What Floppa Converter is, why it never uploads your files and which open-source codecs it uses.", ABOUT + f"<h2>Other names</h2><p>{NAME} is also called {ALSO[0]}, {ALSO[1]} or {ALSO[2]}. It is the same website: {HOST.split('//')[1]}.</p>")
     for p, h in pages.items():
         write(p, h)
     nf = head(f"Page not found | {NAME}", "This page does not exist.", "/404", []) + header() + \
@@ -601,7 +603,7 @@ def build():
     (OUT / "_headers").write_text(HEADERS)
     (OUT / f"{INDEXNOW}.txt").write_text(INDEXNOW)  # .github/workflows/indexnow.yml tells Bing & co. about changed pages
     (OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {HOST}/sitemap.xml\n")
-    llms = f"# {NAME}\n\n> Free, open-source file tools that run fully in the browser (no upload): convert and compress images, videos, audio and PDFs, record your voice. Formerly called Floppa Files.\n\n"
+    llms = f"# {NAME}\n\n> Free, open-source file tools that run fully in the browser (no upload): convert and compress images, videos, audio and PDFs, record your voice. Also called {', '.join(ALSO)}. Formerly called Floppa Files.\n\n"
     for k, c in CATS.items():
         llms += f"## {c['name']}\n" + "".join(f"- [{t['h1']}]({HOST}{url(t)}): {t['short']}\n" for t in TOOLS if t["cat"] == k) + "\n"
     (OUT / "llms.txt").write_text(llms)

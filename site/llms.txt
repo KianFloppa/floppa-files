@@ -1,6 +1,6 @@
 # Floppa Converter
 
-> Free, open-source file tools that run fully in the browser (no upload): convert and compress images, videos, audio and PDFs, record your voice. Formerly called Floppa Files.
+> Free, open-source file tools that run fully in the browser (no upload): convert and compress images, videos, audio and PDFs, record your voice. Also called Floppa File Converter, FF Converter, F File Converter. Formerly called Floppa Files.
 
 ## Image tools
 - [Compress images](https://floppaconverter.pages.dev/image/compress/): Make JPG, PNG, WebP and AVIF files smaller
