@@ -520,7 +520,7 @@ PRIVACY = f"""<p class="lede">Short version: your files never leave your device,
 """
 
 # other names people may search for; shown on the About page, in the search data and in llms.txt
-ALSO = ["Floppa File Converter", "FF Converter", "F File Converter"]
+ALSO = ["Floppa's Converter", "Floppa File Converter", "FF Converter", "F File Converter"]
 ABOUT = f"""<p class="lede">{NAME} is a free, open-source set of file tools for images, videos, audio and PDFs, with a voice recorder, that run entirely in your browser.</p>
 <h2>Why</h2>
 <p>Most "free" online converters upload your files to their servers, show ads, add watermarks or stop you after a few files a day. Modern browsers can do this work themselves, so {NAME} does exactly that: no upload, no limits, no ads.</p>
@@ -582,7 +582,7 @@ def build():
     pages["/privacy/"] = text_page("/privacy/", "Privacy policy", "Privacy policy",
                                    "Floppa Converter runs in your browser: your files are never uploaded or stored. No cookies, no analytics, no trackers.", PRIVACY)
     pages["/about/"] = text_page("/about/", "About", f"About {NAME}",
-                                 "What Floppa Converter is, why it never uploads your files and which open-source codecs it uses.", ABOUT + f"<h2>Other names</h2><p>{NAME} is also called {ALSO[0]}, {ALSO[1]} or {ALSO[2]}. It is the same website: {HOST.split('//')[1]}.</p>")
+                                 "What Floppa Converter is, why it never uploads your files and which open-source codecs it uses.", ABOUT + f"<h2>Other names</h2><p>{NAME} is also called {', '.join(ALSO[:-1])} or {ALSO[-1]}. It is the same website: {HOST.split('//')[1]}.</p>")
     for p, h in pages.items():
         write(p, h)
     nf = head(f"Page not found | {NAME}", "This page does not exist.", "/404", []) + header() + \

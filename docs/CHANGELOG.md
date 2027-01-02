@@ -44,4 +44,4 @@ First version: 15 tools.
 - Footer 1.4.0, the same as on finals-data.app: the name only once, Impressum built in.
 
 ## 1.3.2 (2027-01-02)
-- Other names (Floppa File Converter, FF Converter, F File Converter) on the About page, in the search data and in llms.txt.
+- Other names (Floppa's Converter, Floppa File Converter, FF Converter, F File Converter) on the About page, in the search data and in llms.txt.
